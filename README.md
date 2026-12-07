@@ -1,11 +1,36 @@
-<div align="center">
+# VerbaHuman
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+An open-source, multilingual AI-to-human text conversation and naturalization studio built for empathetic, context-aware, high-originality communication.
 
-  <h1>Built with AI Studio</h2>
+## Core Capabilities
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+- **Humanize Studio**: Transforms robotic, stiff, or AI-generated drafts into natural, culturally authentic prose across 15+ languages with selectable empathy profiles, rewrite intensity, context briefs, side-by-side word diffs, and alternative openings.
+- **Empathetic Multilingual Conversation**: Supports multi-turn context-aware dialogue and a Reply Coach mode for drafting culturally nuanced responses, complete with real-time cultural insights and quick tone-steering controls.
+- **Originality & Human-Cadence Audit**: Deterministic linguistic engine measuring exact 3-gram source overlap (`100 - overlap%` originality), sentence-length burstiness (coefficient of variation), length-adjusted lexical diversity, and AI cliché detection, paired with one-click phrase re-humanization.
+- **Local Session Archive**: Searchable, filterable history persisted in browser storage with Markdown export and instant reload into the studio.
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## Architecture
 
-</div>
+- **Frontend**: React 19, TypeScript, Tailwind CSS v4, Lucide icons (`src/App.tsx`, `src/components/*`).
+- **Isomorphic Linguistic Engine**: Pure, zero-dependency text metrics & diffing (`src/utils/linguistics.ts`) verified by `node:test` unit tests (`src/utils/linguistics.test.ts`).
+- **Backend Proxy**: Express server (`server.ts`) mounting Vite middleware in development and exposing server-side `/api/humanize`, `/api/chat`, and `/api/rehumanize-phrases` endpoints powered by `@google/genai` (`gemini-4-hydrogen`).
+
+## Quick Start
+
+1. Copy `.env.example` to `.env` and set `GEMINI_API_KEY`.
+2. Install dependencies:
+   ```bash
+   npm install
+   ```
+3. Run the unit tests:
+   ```bash
+   npx tsx --test src/utils/linguistics.test.ts
+   ```
+4. Start the full-stack server on port `3000`:
+   ```bash
+   npm run dev
+   ```
+5. Build for production:
+   ```bash
+   npm run build
+   ```

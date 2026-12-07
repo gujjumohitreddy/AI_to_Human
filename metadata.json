@@ -1,0 +1,6 @@
+{
+  "name": "VerbaHuman",
+  "description": "Multilingual AI-to-human text conversation and naturalization studio for empathetic, culturally nuanced, high-originality writing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

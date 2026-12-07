@@ -1,0 +1,884 @@
+import { useMemo, useRef, useState } from 'react';
+import {
+  ArrowRight,
+  Check,
+  ClipboardPaste,
+  Copy,
+  Download,
+  Eraser,
+  GitCompareArrows,
+  MessageSquare,
+  RefreshCw,
+  ShieldCheck,
+  SlidersHorizontal,
+  Trash2,
+} from 'lucide-react';
+import { LANGUAGES, QUICK_REWRITE_MODES, SAMPLE_DRAFTS } from '../data/presets';
+import type {
+  CleanupOptions,
+  HumanizeIntensity,
+  HumanizeResult,
+  SampleDraft,
+  ToneProfileId,
+} from '../types';
+import {
+  analyzeTextProfile,
+  computeWordDiff,
+  formatSessionMarkdown,
+  stripAiArtifacts,
+} from '../utils/linguistics';
+
+interface StudioViewProps {
+  sourceText: string;
+  onSourceTextChange: (value: string) => void;
+  sourceLanguage: string;
+  onSourceLanguageChange: (value: string) => void;
+  targetLanguage: string;
+  onTargetLanguageChange: (value: string) => void;
+  tone: ToneProfileId;
+  onToneChange: (value: ToneProfileId) => void;
+  intensity: HumanizeIntensity;
+  onIntensityChange: (value: HumanizeIntensity) => void;
+  contextBrief: string;
+  onContextBriefChange: (value: string) => void;
+  activeResult: HumanizeResult | null;
+  onResultChange: (result: HumanizeResult | null) => void;
+  onSaveToHistory: (result: HumanizeResult) => void;
+  onOpenInOriginality: (source: string, output: string, lang: string) => void;
+  onRefineInChat: (text: string, lang: string, tone: ToneProfileId, context: string) => void;
+}
+
+const INTENSITIES: Array<{ id: HumanizeIntensity; label: string }> = [
+  { id: 'light', label: 'Light' },
+  { id: 'balanced', label: 'Balanced' },
+  { id: 'deep', label: 'Deep' },
+];
+
+export function StudioView({
+  sourceText,
+  onSourceTextChange,
+  sourceLanguage,
+  onSourceLanguageChange,
+  targetLanguage,
+  onTargetLanguageChange,
+  tone,
+  onToneChange,
+  intensity,
+  onIntensityChange,
+  contextBrief,
+  onContextBriefChange,
+  activeResult,
+  onResultChange,
+  onSaveToHistory,
+  onOpenInOriginality,
+  onRefineInChat,
+}: StudioViewProps) {
+  const [cleanup, setCleanup] = useState<CleanupOptions>({
+    stripAiCliches: true,
+    removeFiller: true,
+    fixGrammar: true,
+    stripFormatting: true,
+  });
+  const [showContextInput, setShowContextInput] = useState(Boolean(contextBrief));
+  const [isLoading, setIsLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [validationMsg, setValidationMsg] = useState<string | null>(null);
+  const [quickCleanFeedback, setQuickCleanFeedback] = useState<string | null>(null);
+  const [showDiff, setShowDiff] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const liveSourceReport = useMemo(() => analyzeTextProfile(sourceText), [sourceText]);
+  const liveArtifacts = useMemo(() => stripAiArtifacts(sourceText), [sourceText]);
+
+  const diffTokens = useMemo(() => {
+    if (!showDiff || !activeResult) return [];
+    const cleanedSrc = stripAiArtifacts(activeResult.sourceText).cleanedText;
+    return computeWordDiff(cleanedSrc, activeResult.humanizedText);
+  }, [showDiff, activeResult]);
+
+  async function runHumanize(options?: { rephraseVariation?: boolean; overrideText?: string }) {
+    const trimmed = (options?.overrideText ?? sourceText).trim();
+    if (!trimmed) {
+      setValidationMsg('Paste or type your AI text on the left first.');
+      textareaRef.current?.focus();
+      return;
+    }
+
+    setValidationMsg(null);
+    setErrorMsg(null);
+    setQuickCleanFeedback(null);
+    setIsLoading(true);
+
+    try {
+      const response = await fetch('/api/humanize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: trimmed,
+          sourceLanguage,
+          targetLanguage,
+          tone,
+          intensity,
+          contextBrief: showContextInput ? contextBrief : '',
+          cleanup,
+          rephraseVariation: options?.rephraseVariation ?? false,
+        }),
+      });
+
+      const data = (await response.json()) as HumanizeResult & { error?: string };
+      if (!response.ok) {
+        throw new Error(data.error || 'Could not humanize the text right now.');
+      }
+
+      onResultChange(data);
+      onSaveToHistory(data);
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Network error while humanizing text.');
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  async function handlePasteFromClipboard() {
+    setValidationMsg(null);
+    setErrorMsg(null);
+    try {
+      if (navigator.clipboard && navigator.clipboard.readText) {
+        const pasted = await navigator.clipboard.readText();
+        if (pasted.trim()) {
+          onSourceTextChange(pasted);
+          return;
+        }
+      }
+      textareaRef.current?.focus();
+      setValidationMsg('Press Ctrl+V / Cmd+V inside the box to paste your AI text.');
+    } catch {
+      textareaRef.current?.focus();
+      setValidationMsg('Press Ctrl+V / Cmd+V inside the box to paste your AI text.');
+    }
+  }
+
+  function handleQuickCleanFormatting() {
+    if (!sourceText.trim()) return;
+    const { cleanedText, removedCount } = stripAiArtifacts(sourceText);
+    if (removedCount > 0) {
+      onSourceTextChange(cleanedText);
+      setQuickCleanFeedback(`Removed ${removedCount} formatting/chatbot artifacts.`);
+      setTimeout(() => setQuickCleanFeedback(null), 2600);
+    } else {
+      setQuickCleanFeedback('Text is already free of chatbot preambles and markdown clutter.');
+      setTimeout(() => setQuickCleanFeedback(null), 2200);
+    }
+  }
+
+  function handleLoadSample(sample: SampleDraft) {
+    setValidationMsg(null);
+    setErrorMsg(null);
+    setQuickCleanFeedback(null);
+    onSourceTextChange(sample.sourceText);
+    onSourceLanguageChange(sample.sourceLanguage);
+    onTargetLanguageChange(sample.targetLanguage);
+    onToneChange(sample.tone);
+    onIntensityChange(sample.intensity);
+    onContextBriefChange(sample.contextBrief);
+    if (sample.contextBrief) {
+      setShowContextInput(true);
+    }
+  }
+
+  async function handleCopyOutput() {
+    if (!activeResult?.humanizedText) return;
+    try {
+      await navigator.clipboard.writeText(activeResult.humanizedText);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopied(false);
+    }
+  }
+
+  function handleExportMarkdown() {
+    if (!activeResult) return;
+    const md = formatSessionMarkdown(activeResult);
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `verbahuman-${activeResult.targetLanguage.toLowerCase().replace(/\s+/g, '-')}.md`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function handleDirectEditOutput(newText: string) {
+    if (!activeResult) return;
+    const updatedReport = analyzeTextProfile(newText, activeResult.sourceText);
+    onResultChange({
+      ...activeResult,
+      humanizedText: newText,
+      outputReport: updatedReport,
+    });
+  }
+
+  function handleApplyAlternativeOpening(opening: string) {
+    if (!activeResult) return;
+    const sentences = activeResult.humanizedText.split(/(?<=[.!?。！？।؟])\s+/u);
+    const updatedText =
+      sentences.length > 1 ? `${opening.trim()} ${sentences.slice(1).join(' ')}` : opening.trim();
+    handleDirectEditOutput(updatedText);
+  }
+
+  function toggleCleanup(key: keyof CleanupOptions) {
+    setCleanup((prev) => ({ ...prev, [key]: !prev[key] }));
+  }
+
+  const sameLanguageDiffAvailable =
+    activeResult &&
+    activeResult.detectedLanguage.toLowerCase() === activeResult.targetLanguage.toLowerCase();
+
+  const wordDelta = activeResult
+    ? activeResult.outputReport.wordCount - activeResult.sourceReport.wordCount
+    : 0;
+
+  return (
+    <section className="space-y-5">
+      {/* Compact Editorial Header + Sample Strip on Separate Clean Line (Zero Clipping) */}
+      <div className="space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+          <div className="space-y-1">
+            <h1 className="font-display text-2xl sm:text-[28px] font-bold tracking-tight text-[#0F172A] [text-wrap:balance]">
+              Paste AI text, get clean human writing
+            </h1>
+            <p className="text-sm text-[#475569]">
+              Automatically strips AI clichés, filler fluff, chatbot preambles, and robotic cadence—ready to copy in one click.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0">
+            <span className="text-xs font-medium text-[#64748B] whitespace-nowrap shrink-0">
+              Samples:
+            </span>
+            {SAMPLE_DRAFTS.map((sample) => (
+              <button
+                key={sample.id}
+                type="button"
+                onClick={() => handleLoadSample(sample)}
+                className="px-2.5 py-1.5 min-h-[34px] text-xs font-medium text-[#334155] bg-white border border-[#E2E8F0] hover:border-[#94A3B8] hover:text-[#0F172A] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {sample.title}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Unified QuillBot / Grammarly Editor Shell (Single Elevation) */}
+      <div className="bg-white border border-[#E2E8F0] rounded-xl overflow-hidden">
+        {/* Top Mode Bar (QuillBot-style horizontal modes + language + strength) */}
+        <div className="px-4 sm:px-5 border-b border-[#E2E8F0] flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-[#FAFBFD]">
+          <div
+            role="tablist"
+            aria-label="Humanize modes"
+            className="flex items-center gap-1 overflow-x-auto -mb-px"
+          >
+            <span className="text-xs font-medium text-[#64748B] mr-2 whitespace-nowrap shrink-0">
+              Modes:
+            </span>
+            {QUICK_REWRITE_MODES.map((mode) => {
+              const active = tone === mode.id;
+              return (
+                <button
+                  key={mode.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => onToneChange(mode.id)}
+                  className={`relative px-3 py-3 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#1D4ED8] ${
+                    active
+                      ? 'text-[#1D4ED8] after:absolute after:bottom-0 after:left-2 after:right-2 after:h-[2px] after:bg-[#1D4ED8]'
+                      : 'text-[#475569] hover:text-[#0F172A]'
+                  }`}
+                >
+                  {mode.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 py-2 lg:py-0 shrink-0">
+            <div className="flex items-center gap-2">
+              <label htmlFor="target-lang-select" className="text-xs font-medium text-[#64748B] whitespace-nowrap">
+                Output:
+              </label>
+              <select
+                id="target-lang-select"
+                value={targetLanguage}
+                onChange={(e) => onTargetLanguageChange(e.target.value)}
+                className="h-8 px-2.5 text-xs font-medium text-[#0F172A] bg-white border border-[#E2E8F0] rounded-md focus:outline-none focus:border-[#1D4ED8]"
+              >
+                {LANGUAGES.map((lang) => (
+                  <option key={lang.code} value={lang.name}>
+                    {lang.name} ({lang.nativeName})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div
+              role="group"
+              aria-label="Rewrite strength"
+              className="inline-flex items-center p-0.5 bg-[#F1F5F9] rounded-md"
+            >
+              {INTENSITIES.map((item) => {
+                const active = intensity === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onIntensityChange(item.id)}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-sm transition-colors whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'bg-white text-[#0F172A] shadow-xs'
+                        : 'text-[#475569] hover:text-[#0F172A]'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Grammarly-style Remove Unwanted Toolbar */}
+        <div className="px-4 sm:px-5 py-2.5 border-b border-[#E2E8F0] bg-white flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <span className="font-medium text-[#64748B]">Auto-remove:</span>
+            <label className="inline-flex items-center gap-1.5 text-[#334155] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={cleanup.stripAiCliches}
+                onChange={() => toggleCleanup('stripAiCliches')}
+                className="rounded border-[#CBD5E1] text-[#1D4ED8] focus:ring-[#1D4ED8]"
+              />
+              AI clichés
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-[#334155] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={cleanup.removeFiller}
+                onChange={() => toggleCleanup('removeFiller')}
+                className="rounded border-[#CBD5E1] text-[#1D4ED8] focus:ring-[#1D4ED8]"
+              />
+              Filler &amp; repetition
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-[#334155] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={cleanup.fixGrammar}
+                onChange={() => toggleCleanup('fixGrammar')}
+                className="rounded border-[#CBD5E1] text-[#1D4ED8] focus:ring-[#1D4ED8]"
+              />
+              Grammar &amp; flow
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-[#334155] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={cleanup.stripFormatting}
+                onChange={() => toggleCleanup('stripFormatting')}
+                className="rounded border-[#CBD5E1] text-[#1D4ED8] focus:ring-[#1D4ED8]"
+              />
+              Chatbot intros &amp; markdown
+            </label>
+          </div>
+
+          <button
+            type="button"
+            aria-expanded={showContextInput}
+            onClick={() => setShowContextInput((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#475569] hover:text-[#0F172A] cursor-pointer whitespace-nowrap"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+            {showContextInput ? 'Hide context' : 'Add context (optional)'}
+          </button>
+        </div>
+
+        {/* Collapsible Optional Context Row */}
+        {showContextInput && (
+          <div className="px-4 sm:px-5 py-2.5 border-b border-[#E2E8F0] bg-[#F8FAFC] flex flex-col sm:flex-row sm:items-center gap-2.5">
+            <label
+              htmlFor="context-brief-input"
+              className="text-xs font-medium text-[#475569] whitespace-nowrap shrink-0"
+            >
+              Audience / context:
+            </label>
+            <input
+              id="context-brief-input"
+              type="text"
+              value={contextBrief}
+              onChange={(e) => onContextBriefChange(e.target.value)}
+              placeholder="Optional — e.g., Email to my manager, university essay, client in Madrid..."
+              className="flex-1 h-8 px-3 text-xs sm:text-sm text-[#0F172A] placeholder:text-[#94A3B8] bg-white border border-[#E2E8F0] rounded-md focus:outline-none focus:border-[#1D4ED8]"
+            />
+          </div>
+        )}
+
+        {/* Dual-Pane Workspace (Paste Left -> Copy Right) */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 lg:divide-x divide-y lg:divide-y-0 divide-[#E2E8F0]">
+          {/* Left Pane: Existing AI Text */}
+          <div className="flex flex-col min-h-[340px]">
+            <div className="px-5 py-2.5 border-b border-[#F1F5F9] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <label htmlFor="source-draft-input" className="text-xs font-semibold text-[#0F172A] whitespace-nowrap">
+                  Your AI Text
+                </label>
+                <span className="text-xs font-mono tabular-nums text-[#64748B] truncate">
+                  {liveSourceReport.wordCount} words
+                  {liveSourceReport.clicheTotalCount > 0 && (
+                    <>
+                      <span aria-hidden="true"> · </span>
+                      <span className="text-[#B45309]">
+                        {liveSourceReport.clicheTotalCount} unwanted AI{' '}
+                        {liveSourceReport.clicheTotalCount === 1 ? 'pattern' : 'patterns'}
+                      </span>
+                    </>
+                  )}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {liveArtifacts.removedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleQuickCleanFormatting}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-[#1D4ED8] hover:text-[#1E40AF] cursor-pointer whitespace-nowrap"
+                  >
+                    <Eraser className="w-3.5 h-3.5" aria-hidden="true" />
+                    Clean Artifacts ({liveArtifacts.removedCount})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handlePasteFromClipboard}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[#475569] hover:text-[#0F172A] cursor-pointer whitespace-nowrap"
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5" aria-hidden="true" />
+                  Paste
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSourceTextChange('');
+                    onResultChange(null);
+                    setValidationMsg(null);
+                    setErrorMsg(null);
+                  }}
+                  disabled={!sourceText}
+                  aria-label="Clear source draft"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[#475569] hover:text-[#B91C1C] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  Clear
+                </button>
+              </div>
+            </div>
+
+            <div className="relative flex-1 px-5 py-4 flex flex-col">
+              <textarea
+                ref={textareaRef}
+                id="source-draft-input"
+                value={sourceText}
+                onChange={(e) => {
+                  onSourceTextChange(e.target.value);
+                  if (validationMsg) setValidationMsg(null);
+                }}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                    e.preventDefault();
+                    runHumanize();
+                  }
+                }}
+                placeholder="Paste your ChatGPT / AI text here — or press Paste above..."
+                className="w-full flex-1 min-h-[210px] resize-none text-[15px] leading-[1.7] text-[#0F172A] placeholder:text-[#94A3B8] bg-transparent focus:outline-none"
+              />
+
+              {/* Empty state QuillBot-style instant Paste / Try Sample helpers */}
+              {!sourceText.trim() && (
+                <div className="mt-3 flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={handlePasteFromClipboard}
+                    className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] text-xs font-semibold text-[#1D4ED8] bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] rounded-lg transition-colors cursor-pointer"
+                  >
+                    <ClipboardPaste className="w-4 h-4" aria-hidden="true" />
+                    Paste Text
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleLoadSample(SAMPLE_DRAFTS[0])}
+                    className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] text-xs font-medium text-[#334155] bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#E2E8F0] rounded-lg transition-colors cursor-pointer"
+                  >
+                    Try Sample AI Text
+                  </button>
+                </div>
+              )}
+
+              {quickCleanFeedback && (
+                <p className="mt-2 text-xs font-medium text-[#15803D]">{quickCleanFeedback}</p>
+              )}
+            </div>
+
+            <div className="px-5 py-3 border-t border-[#E2E8F0] bg-[#FAFBFD] flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-[#64748B] min-w-0">
+                {validationMsg ? (
+                  <span role="alert" className="text-[#B91C1C] font-medium">
+                    {validationMsg}
+                  </span>
+                ) : (
+                  <span>Tip: Press Ctrl+Enter to humanize instantly</span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => runHumanize()}
+                disabled={isLoading}
+                className="inline-flex items-center justify-center gap-2 px-6 py-2.5 min-h-[42px] text-sm font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:bg-[#94A3B8] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+              >
+                {isLoading ? (intensity === 'deep' ? '2-Pass Humanizing…' : 'Humanizing…') : 'Humanize'}
+                {!isLoading && <ArrowRight className="w-4 h-4" aria-hidden="true" />}
+              </button>
+            </div>
+          </div>
+
+          {/* Right Pane: Direct Copy-Ready Humanized Output */}
+          <div className="flex flex-col min-h-[340px] bg-[#FCFDFE]">
+            <div className="px-5 py-2.5 border-b border-[#F1F5F9] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <h2 className="text-xs font-semibold text-[#0F172A] whitespace-nowrap font-sans">
+                  Humanized Text
+                </h2>
+                {activeResult && (
+                  <span className="text-xs text-[#64748B] truncate">
+                    {activeResult.targetLanguage}
+                    <span aria-hidden="true"> · </span>
+                    <span className="font-mono tabular-nums text-[#15803D]">
+                      {activeResult.outputReport.originalityScore.toFixed(2)}% original
+                    </span>
+                  </span>
+                )}
+              </div>
+
+              {activeResult && (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {sameLanguageDiffAvailable && (
+                    <button
+                      type="button"
+                      aria-pressed={showDiff}
+                      onClick={() => setShowDiff((prev) => !prev)}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[32px] text-xs font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
+                        showDiff
+                          ? 'bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]'
+                          : 'bg-white border-[#E2E8F0] text-[#475569] hover:text-[#0F172A]'
+                      }`}
+                    >
+                      <GitCompareArrows className="w-3.5 h-3.5" aria-hidden="true" />
+                      {showDiff ? 'Hide Diff' : 'Show Changes'}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => runHumanize({ rephraseVariation: true })}
+                    disabled={isLoading}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[32px] text-xs font-medium bg-white border border-[#E2E8F0] text-[#475569] hover:text-[#0F172A] rounded-md transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                    Rephrase
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="flex-1 px-5 py-4 flex flex-col">
+              {isLoading ? (
+                <div className="space-y-3 py-2" aria-busy="true" aria-label="Generating humanized prose">
+                  <div className="h-4 bg-[#F1F5F9] rounded w-11/12" />
+                  <div className="h-4 bg-[#F1F5F9] rounded w-full" />
+                  <div className="h-4 bg-[#F1F5F9] rounded w-5/6" />
+                  <div className="h-4 bg-[#F1F5F9] rounded w-4/5 mt-3" />
+                </div>
+              ) : errorMsg ? (
+                <div
+                  role="alert"
+                  className="p-4 rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-sm text-[#991B1B] space-y-2"
+                >
+                  <p className="font-medium">Unable to humanize right now</p>
+                  <p className="text-[#7F1D1D]">{errorMsg}</p>
+                  <button
+                    type="button"
+                    onClick={() => runHumanize()}
+                    className="px-3 py-1.5 text-xs font-medium text-[#991B1B] bg-white border border-[#FCA5A5] rounded-md hover:bg-[#FEE2E2] cursor-pointer"
+                  >
+                    Try Again
+                  </button>
+                </div>
+              ) : activeResult ? (
+                showDiff && sameLanguageDiffAvailable ? (
+                  <div
+                    data-testid="word-diff-output"
+                    className="flex-1 min-h-[210px] text-[15.5px] leading-[1.75] text-[#0F172A] whitespace-pre-wrap"
+                  >
+                    {diffTokens.map((tok, i) => {
+                      if (tok.type === 'removed') {
+                        return (
+                          <del
+                            key={i}
+                            className="bg-[#FEE2E2] text-[#991B1B] px-1 rounded-xs mr-1 decoration-[#DC2626]"
+                          >
+                            {tok.value}
+                          </del>
+                        );
+                      }
+                      if (tok.type === 'added') {
+                        return (
+                          <ins
+                            key={i}
+                            className="bg-[#DCFCE7] text-[#14532D] px-1 rounded-xs mr-1 no-underline font-medium"
+                          >
+                            {tok.value}
+                          </ins>
+                        );
+                      }
+                      return (
+                        <span key={i} className="mr-1">
+                          {tok.value}
+                        </span>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <textarea
+                    aria-label="Humanized text output"
+                    data-testid="humanized-text-output"
+                    value={activeResult.humanizedText}
+                    onChange={(e) => handleDirectEditOutput(e.target.value)}
+                    className="w-full flex-1 min-h-[210px] resize-none text-[15.5px] leading-[1.72] text-[#0F172A] bg-transparent focus:outline-none"
+                  />
+                )
+              ) : (
+                <div className="flex-1 flex flex-col justify-center py-6 space-y-2 max-w-sm">
+                  <p className="text-sm font-medium text-[#0F172A]">
+                    Clean, human-ready text appears here
+                  </p>
+                  <p className="text-xs sm:text-sm text-[#64748B] leading-relaxed">
+                    Paste your AI draft on the left and click Humanize. Unwanted clichés, filler, and chatbot phrasing are stripped automatically.
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3 border-t border-[#E2E8F0] bg-[#FAFBFD] flex flex-wrap items-center justify-between gap-3">
+              {activeResult && !isLoading ? (
+                <>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#64748B] font-mono tabular-nums">
+                    <span>{activeResult.outputReport.wordCount} words</span>
+                    {wordDelta !== 0 && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{wordDelta < 0 ? `${Math.abs(wordDelta)} cut` : `+${wordDelta}`}</span>
+                      </>
+                    )}
+                    <span aria-hidden="true">·</span>
+                    <span>Cadence {activeResult.outputReport.humanCadenceScore}/100</span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenInOriginality(
+                          activeResult.sourceText,
+                          activeResult.humanizedText,
+                          activeResult.targetLanguage
+                        )
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-2 min-h-[38px] text-xs font-medium text-[#475569] hover:text-[#0F172A] bg-white border border-[#E2E8F0] rounded-lg cursor-pointer whitespace-nowrap"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                      Audit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onRefineInChat(
+                          activeResult.humanizedText,
+                          activeResult.targetLanguage,
+                          activeResult.tone,
+                          activeResult.contextBrief
+                        )
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-2 min-h-[38px] text-xs font-medium text-[#475569] hover:text-[#0F172A] bg-white border border-[#E2E8F0] rounded-lg cursor-pointer whitespace-nowrap"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+                      Chat
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleExportMarkdown}
+                      aria-label="Export humanized text as Markdown"
+                      className="inline-flex items-center justify-center p-2 min-h-[38px] min-w-[38px] text-[#475569] hover:text-[#0F172A] bg-white border border-[#E2E8F0] rounded-lg cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyOutput}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[42px] text-sm font-semibold text-white bg-[#0F172A] hover:bg-[#1E293B] rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      {copied ? (
+                        <>
+                          <Check className="w-4 h-4 text-[#4ADE80]" aria-hidden="true" />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-4 h-4" aria-hidden="true" />
+                          Copy Text
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <span className="text-xs text-[#64748B]">
+                  Direct copy-paste output · Zero AI watermarks
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Grammarly-style Cleanup & Unwanted Removals Panel */}
+      {activeResult && !isLoading && (
+        <div className="bg-white border border-[#E2E8F0] rounded-xl overflow-hidden grid grid-cols-1 lg:grid-cols-3 lg:divide-x divide-y lg:divide-y-0 divide-[#E2E8F0]">
+          {/* Left 2 Columns: Exact Unwanted Items Removed / Replaced */}
+          <div className="lg:col-span-2 p-5 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="text-sm font-semibold text-[#0F172A] font-sans">
+                Unwanted phrases removed &amp; cleaned
+              </h3>
+              <span className="text-xs font-mono tabular-nums text-[#15803D]">
+                {activeResult.sourceReport.clicheTotalCount} → {activeResult.outputReport.clicheTotalCount} AI clichés
+                <span aria-hidden="true"> · </span>
+                {activeResult.outputReport.originalityScore.toFixed(2)}% original
+              </span>
+            </div>
+
+            {activeResult.removedUnwanted && activeResult.removedUnwanted.length > 0 ? (
+              <ul className="divide-y divide-[#F1F5F9]" data-testid="removed-unwanted-list">
+                {activeResult.removedUnwanted.map((item, idx) => (
+                  <li
+                    key={idx}
+                    className="py-2.5 flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 text-xs sm:text-sm"
+                  >
+                    <div className="space-x-2 leading-relaxed">
+                      <del className="text-[#991B1B] bg-[#FEF2F2] px-1.5 py-0.5 rounded-xs decoration-[#DC2626]">
+                        {item.original}
+                      </del>
+                      <span aria-hidden="true" className="text-[#94A3B8]">
+                        →
+                      </span>
+                      <span className="text-[#14532D] font-medium">
+                        {item.replacement}
+                      </span>
+                    </div>
+                    <span className="text-xs text-[#64748B] whitespace-nowrap shrink-0">
+                      {item.reason}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-[#64748B]">
+                Rewrote syntax and rhythm cleanly while preserving all original meaning.
+              </p>
+            )}
+          </div>
+
+          {/* Right Column: AI-Detector Tell Check + Alternative Openings */}
+          <div className="p-5 bg-[#FAFBFD] space-y-4">
+            <div className="grid grid-cols-2 gap-3 pb-3 border-b border-[#E2E8F0]">
+              <div>
+                <p className="text-xs text-[#64748B]">Originality</p>
+                <p
+                  data-testid="metric-originality"
+                  className="font-mono text-xl font-semibold tabular-nums text-[#0F172A]"
+                >
+                  {activeResult.outputReport.originalityScore.toFixed(2)}%
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-[#64748B]">Human cadence</p>
+                <p className="font-mono text-xl font-semibold tabular-nums text-[#0F172A]">
+                  {activeResult.outputReport.humanCadenceScore}
+                  <span className="text-xs font-normal text-[#64748B]">/100</span>
+                </p>
+              </div>
+            </div>
+
+            {/* Structural AI-Detector Tell Audit */}
+            <div className="space-y-1.5 pb-3 border-b border-[#E2E8F0] text-xs" data-testid="ai-tell-audit">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-[#0F172A]">AI-detector pattern check</span>
+                <span className="font-mono tabular-nums text-[#64748B]">
+                  {activeResult.passesUsed ?? 1}-pass rewrite
+                </span>
+              </div>
+              <p className="text-[#475569] font-mono tabular-nums">
+                Em-dashes: {activeResult.outputReport.emDashCount ?? 0}
+                <span aria-hidden="true"> · </span>
+                Spread: {activeResult.outputReport.sentenceSpread ?? 0}w
+                <span aria-hidden="true"> · </span>
+                Flags: {activeResult.outputReport.structuralTells?.length ?? 0}
+              </p>
+              {activeResult.outputReport.structuralTells &&
+              activeResult.outputReport.structuralTells.length > 0 ? (
+                <p className="text-[#B45309]">
+                  Remaining tell: {activeResult.outputReport.structuralTells[0]} — click Rephrase to break it further.
+                </p>
+              ) : (
+                <p className="text-[#15803D] font-medium">
+                  Zero em-dashes, AI transitions, or uniform cadence detected.
+                </p>
+              )}
+            </div>
+
+            {activeResult.alternativeOpenings.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-[#0F172A]">
+                  Swap opening sentence
+                </p>
+                <div className="space-y-2">
+                  {activeResult.alternativeOpenings.map((opening, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => handleApplyAlternativeOpening(opening)}
+                      className="w-full text-left px-3 py-2 text-xs text-[#334155] bg-white hover:bg-[#F1F5F9] border border-[#E2E8F0] rounded-lg transition-colors cursor-pointer leading-relaxed"
+                    >
+                      “{opening}”
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
