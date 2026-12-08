@@ -230,8 +230,11 @@
         (_, __, body) => `My main background is in ${body.trim()}.`
       );
       text = text.replace(
-        /\b([A-Za-z0-9+/.-]+(?:\s+[A-Za-z0-9+/.-]+){0,2}(?:,\s+[A-Za-z0-9+/.-]+(?:\s+[A-Za-z0-9+/.-]+){0,2}){3,}),\s+and\s+([A-Za-z0-9+/.-]+(?:\s+[A-Za-z0-9+/.-]+){0,2})/g,
+        /\b([A-Za-z0-9+/.-]+(?:\s+[A-Za-z0-9+/.-]+){0,2}(?:,\s+[A-Za-z0-9+/.-]+(?:\s+[A-Za-z0-9+/.-]+){0,2}){3,}),\s+and\s+([A-Za-z0-9+/.-]+(?:\s+[A-Za-z0-9+/.-]+){0,2})(?=[.,;!?]|$)/g,
         (m, head, tail) => {
+          if (/^(?:I|we|you|they|he|she|it|there|this|that|my|our)\b/i.test(tail.trim())) {
+            return m;
+          }
           const items = head.split(/,\s+/).map((x) => x.trim()).filter(Boolean);
           items.push(tail.trim());
           if (items.length < 5) return m;
@@ -243,7 +246,7 @@
           const rest = items.slice(mid);
           const secondHalf =
             rest.length >= 2
-              ? `${rest.slice(0, -1).join(', ')} as well as ${rest[rest.length - 1]}`
+              ? `${rest.slice(0, -1).join(', ')}, and ${rest[rest.length - 1]}`
               : rest[0];
           return `${firstHalf}, plus ${secondHalf}`;
         }

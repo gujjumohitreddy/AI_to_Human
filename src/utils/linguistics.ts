@@ -1061,8 +1061,11 @@ function restructureLongListsAndFragments(text: string): string {
 
   // 2. Break flat 5+ item Oxford comma lists into two natural conversational groups
   out = out.replace(
-    /\b([A-Za-z0-9+/.-]+(?:\s+[A-Za-z0-9+/.-]+){0,2}(?:,\s+[A-Za-z0-9+/.-]+(?:\s+[A-Za-z0-9+/.-]+){0,2}){3,}),\s+and\s+([A-Za-z0-9+/.-]+(?:\s+[A-Za-z0-9+/.-]+){0,2})/g,
+    /\b([A-Za-z0-9+/.-]+(?:\s+[A-Za-z0-9+/.-]+){0,2}(?:,\s+[A-Za-z0-9+/.-]+(?:\s+[A-Za-z0-9+/.-]+){0,2}){3,}),\s+and\s+([A-Za-z0-9+/.-]+(?:\s+[A-Za-z0-9+/.-]+){0,2})(?=[.,;!?]|$)/g,
     (_m, head: string, tail: string) => {
+      if (/^(?:I|we|you|they|he|she|it|there|this|that|my|our)\b/i.test(tail.trim())) {
+        return _m;
+      }
       const items = head.split(/,\s+/).map((x) => x.trim()).filter(Boolean);
       items.push(tail.trim());
       if (items.length < 5) return _m;
@@ -1074,7 +1077,7 @@ function restructureLongListsAndFragments(text: string): string {
       const rest = items.slice(mid);
       const secondHalf =
         rest.length >= 2
-          ? `${rest.slice(0, -1).join(', ')} as well as ${rest[rest.length - 1]}`
+          ? `${rest.slice(0, -1).join(', ')}, and ${rest[rest.length - 1]}`
           : rest[0];
       return `${firstHalf}, plus ${secondHalf}`;
     }
@@ -1123,9 +1126,10 @@ function diversifySentenceBurstiness(text: string): string {
     let s = sentences[i];
     const words = tokenizeWords(s).length;
 
-    // Split overly long uniform multi-clause sentences at ", and ", ", while ", or " until "
-    if (words >= 20 && /,\s+(?:and|while)\s+/i.test(s)) {
-      const splitIdx = s.search(/,\s+(?:and|while)\s+/i);
+    // Split overly long uniform multi-clause sentences only at independent clause boundaries (never inside comma lists)
+    const clauseSplitRegex = /,\s+(?:while|and\s+(?:I|we|you|they|he|she|it|there|this|that|most|many|the))\s+/i;
+    if (words >= 20 && clauseSplitRegex.test(s)) {
+      const splitIdx = s.search(clauseSplitRegex);
       if (splitIdx > 24 && splitIdx < s.length - 18) {
         const first = `${s.slice(0, splitIdx).trim()}.`;
         const rest = s

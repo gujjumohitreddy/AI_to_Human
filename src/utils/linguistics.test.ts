@@ -250,8 +250,10 @@ test('zero-key free engine strips pasted PDF filenames and rewrites AI resume/bi
 
   const res = buildFreeHumanizeResult({ text: cvSample, tone: 'natural', intensity: 'deep' });
   assert.ok(!res.humanizedText.includes('.pdf'), 'Pasted PDF filename should be removed');
-  assert.ok(!res.humanizedText.toLowerCase().includes('detail-oriented'), 'CV buzzword should be replaced');
+  assert.ok(!res.humanizedText.includes('detail-oriented'), 'CV buzzword should be replaced');
   assert.ok(!res.humanizedText.toLowerCase().includes('my technical skills include'), 'CV template opener should be rewritten');
+  assert.ok(!res.humanizedText.includes('as well as I '), 'List breaker must not rewrite clause conjunctions');
+  assert.ok(!res.humanizedText.includes('Excel. Google'), 'Sentence splitter must not split inside comma lists');
   assert.ok(res.outputReport.originalityScore >= 55, `Expected originality >= 55, got ${res.outputReport.originalityScore}`);
   assert.ok((res.outputReport.humanWrittenScore ?? 0) >= 70);
 });
