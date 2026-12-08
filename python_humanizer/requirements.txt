@@ -1,0 +1,2 @@
+# Optional NLTK WordNet support (humanizer.py works with zero external packages too)
+nltk>=3.9.1

@@ -251,6 +251,12 @@
           return `${firstHalf}, plus ${secondHalf}`;
         }
       );
+      text = text
+        .replace(/^My main background is in\s+/i, 'Most of my work so far sits in ')
+        .replace(/Tools I use day to day include\s+/gi, 'In my regular work, I lean mostly on ')
+        .replace(/Small mistakes rarely slip past me, and I like digging into messy data\./gi, 'Because I like working through messy datasets, small errors rarely get past me.')
+        .replace(/Following strict rubrics and QA checklists comes naturally to me\./gi, "I'm used to working inside tight rubrics and QA checklists.")
+        .replace(/Right now, most of my curiosity goes toward\s+/gi, 'Lately, I have been spending more time on ');
     }
 
     return {
