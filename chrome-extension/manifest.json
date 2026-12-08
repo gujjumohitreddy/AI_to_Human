@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "VerbaHuman — AI to Human Quick Humanizer",
+  "version": "1.0.0",
+  "description": "Humanize AI text from any webpage in one click using your VerbaHuman web app.",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Open VerbaHuman"
+  }
+}

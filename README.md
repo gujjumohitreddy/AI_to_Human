@@ -30,7 +30,25 @@ An open-source, multilingual AI-to-human text conversation and naturalization st
    ```bash
    npm run dev
    ```
-5. Build for production:
+5. Build and run in production:
    ```bash
    npm run build
+   npm start
    ```
+
+## Install as Mobile App (Android / iOS PWA)
+
+VerbaHuman is an installable Progressive Web App (PWA) with a Web App Manifest, service worker, and icons:
+
+- **Android (Chrome)**: Open your deployed Web Link URL in Chrome, tap **Install App** in the top bar (or Chrome menu `⋮` → **Install app** / **Add to Home screen**) to install it as a standalone app without sideloading an APK.
+- **iOS (Safari)**: Open the Web Link URL in Safari, tap **Share** → **Add to Home Screen**.
+- **Desktop (Chrome / Edge)**: Click **Install App** in the top bar or the address bar install icon.
+
+## Chrome Extension
+
+A ready-to-load Manifest V3 extension is included in `chrome-extension/`:
+
+1. Open `chrome://extensions` in Chrome and enable **Developer mode**.
+2. Click **Load unpacked** and select the `chrome-extension/` folder.
+3. Click the VerbaHuman extension icon, confirm your deployed Web App URL, and click **Grab Selection** → **Open & Humanize**.
+

@@ -4,6 +4,7 @@ import {
   Check,
   ClipboardPaste,
   Copy,
+  Crosshair,
   Download,
   Eraser,
   GitCompareArrows,
@@ -12,6 +13,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Trash2,
+  X,
 } from 'lucide-react';
 import { LANGUAGES, QUICK_REWRITE_MODES, SAMPLE_DRAFTS } from '../data/presets';
 import type {
@@ -19,14 +21,17 @@ import type {
   HumanizeIntensity,
   HumanizeResult,
   SampleDraft,
+  SentenceRiskReport,
   ToneProfileId,
 } from '../types';
 import {
+  analyzeSentenceRisks,
   analyzeTextProfile,
   computeWordDiff,
   formatSessionMarkdown,
   stripAiArtifacts,
 } from '../utils/linguistics';
+import { postJson } from '../utils/apiClient';
 
 interface StudioViewProps {
   sourceText: string;
@@ -85,12 +90,27 @@ export function StudioView({
   const [validationMsg, setValidationMsg] = useState<string | null>(null);
   const [quickCleanFeedback, setQuickCleanFeedback] = useState<string | null>(null);
   const [showDiff, setShowDiff] = useState(false);
+  const [showPinpoint, setShowPinpoint] = useState(false);
+  const [selectedSentence, setSelectedSentence] = useState<SentenceRiskReport | null>(null);
+  const [sentenceAlts, setSentenceAlts] = useState<Array<{ style: string; text: string }>>([]);
+  const [altsLoading, setAltsLoading] = useState(false);
+  const [altsError, setAltsError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const liveSourceReport = useMemo(() => analyzeTextProfile(sourceText), [sourceText]);
   const liveArtifacts = useMemo(() => stripAiArtifacts(sourceText), [sourceText]);
+
+  const sentenceRisks = useMemo(() => {
+    if (!activeResult) return [];
+    return analyzeSentenceRisks(activeResult.humanizedText, activeResult.sourceText);
+  }, [activeResult]);
+
+  const flaggedSentenceCount = useMemo(
+    () => sentenceRisks.filter((s) => s.risk !== 'low').length,
+    [sentenceRisks]
+  );
 
   const diffTokens = useMemo(() => {
     if (!showDiff || !activeResult) return [];
@@ -109,28 +129,22 @@ export function StudioView({
     setValidationMsg(null);
     setErrorMsg(null);
     setQuickCleanFeedback(null);
+    setSelectedSentence(null);
+    setSentenceAlts([]);
+    setAltsError(null);
     setIsLoading(true);
 
     try {
-      const response = await fetch('/api/humanize', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: trimmed,
-          sourceLanguage,
-          targetLanguage,
-          tone,
-          intensity,
-          contextBrief: showContextInput ? contextBrief : '',
-          cleanup,
-          rephraseVariation: options?.rephraseVariation ?? false,
-        }),
+      const data = await postJson<HumanizeResult>('/api/humanize', {
+        text: trimmed,
+        sourceLanguage,
+        targetLanguage,
+        tone,
+        intensity,
+        contextBrief: showContextInput ? contextBrief : '',
+        cleanup,
+        rephraseVariation: options?.rephraseVariation ?? false,
       });
-
-      const data = (await response.json()) as HumanizeResult & { error?: string };
-      if (!response.ok) {
-        throw new Error(data.error || 'Could not humanize the text right now.');
-      }
 
       onResultChange(data);
       onSaveToHistory(data);
@@ -227,6 +241,44 @@ export function StudioView({
     const updatedText =
       sentences.length > 1 ? `${opening.trim()} ${sentences.slice(1).join(' ')}` : opening.trim();
     handleDirectEditOutput(updatedText);
+  }
+
+  async function handleInspectSentence(item: SentenceRiskReport) {
+    if (!activeResult) return;
+    setSelectedSentence(item);
+    setSentenceAlts([]);
+    setAltsError(null);
+    setAltsLoading(true);
+
+    try {
+      const data = await postJson<{
+        alternatives?: Array<{ style: string; text: string }>;
+      }>('/api/sentence-alternatives', {
+        sentence: item.text,
+        fullText: activeResult.humanizedText,
+        targetLanguage: activeResult.targetLanguage,
+        tone: activeResult.tone,
+      });
+      setSentenceAlts(Array.isArray(data.alternatives) ? data.alternatives : []);
+    } catch (err: unknown) {
+      setAltsError(err instanceof Error ? err.message : 'Network error loading fixes.');
+    } finally {
+      setAltsLoading(false);
+    }
+  }
+
+  function handleReplaceSentence(originalSentence: string, replacement: string) {
+    if (!activeResult) return;
+    const current = activeResult.humanizedText;
+    const idx = current.indexOf(originalSentence);
+    const updated =
+      idx >= 0
+        ? current.slice(0, idx) + replacement.trim() + current.slice(idx + originalSentence.length)
+        : current;
+    handleDirectEditOutput(updated);
+    setSelectedSentence(null);
+    setSentenceAlts([]);
+    setAltsError(null);
   }
 
   function toggleCleanup(key: keyof CleanupOptions) {
@@ -419,7 +471,7 @@ export function StudioView({
               type="text"
               value={contextBrief}
               onChange={(e) => onContextBriefChange(e.target.value)}
-              placeholder="Optional — e.g., Email to my manager, university essay, client in Madrid..."
+              placeholder="Optional — add a real detail (names, dates, your real reason) to lower AI detection further"
               className="flex-1 h-8 px-3 text-xs sm:text-sm text-[#0F172A] placeholder:text-[#94A3B8] bg-white border border-[#E2E8F0] rounded-md focus:outline-none focus:border-[#1D4ED8]"
             />
           </div>
@@ -573,11 +625,47 @@ export function StudioView({
 
               {activeResult && (
                 <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    aria-pressed={showPinpoint}
+                    onClick={() => {
+                      setShowPinpoint((prev) => {
+                        const next = !prev;
+                        if (next) setShowDiff(false);
+                        if (!next) {
+                          setSelectedSentence(null);
+                          setSentenceAlts([]);
+                          setAltsError(null);
+                        }
+                        return next;
+                      });
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[32px] text-xs font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
+                      showPinpoint
+                        ? 'bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]'
+                        : 'bg-white border-[#E2E8F0] text-[#475569] hover:text-[#0F172A]'
+                    }`}
+                  >
+                    <Crosshair className="w-3.5 h-3.5" aria-hidden="true" />
+                    {flaggedSentenceCount > 0 ? `Pinpoint AI (${flaggedSentenceCount})` : 'Pinpoint AI'}
+                  </button>
+
                   {sameLanguageDiffAvailable && (
                     <button
                       type="button"
                       aria-pressed={showDiff}
-                      onClick={() => setShowDiff((prev) => !prev)}
+                      onClick={() => {
+                        setShowDiff((prev) => {
+                          const next = !prev;
+                          if (next) {
+                            setShowPinpoint(false);
+                            setSelectedSentence(null);
+                            setSentenceAlts([]);
+                            setAltsError(null);
+                          }
+                          return next;
+                        });
+                      }}
                       className={`inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[32px] text-xs font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
                         showDiff
                           ? 'bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]'
@@ -626,7 +714,137 @@ export function StudioView({
                   </button>
                 </div>
               ) : activeResult ? (
-                showDiff && sameLanguageDiffAvailable ? (
+                showPinpoint ? (
+                  <div className="flex-1 flex flex-col justify-between gap-4" data-testid="pinpoint-ai-panel">
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#64748B]">
+                        <span>Click any sentence to get 3 plain-human fixes.</span>
+                        <span className="font-mono tabular-nums">
+                          <span className="underline decoration-[#DC2626] decoration-wavy underline-offset-2 text-[#991B1B]">
+                            High
+                          </span>
+                          <span aria-hidden="true"> · </span>
+                          <span className="underline decoration-[#D97706] underline-offset-2 text-[#92400E]">
+                            Medium
+                          </span>
+                          <span aria-hidden="true"> · </span>
+                          <span className="text-[#15803D]">Clean</span>
+                        </span>
+                      </div>
+
+                      <div className="text-[15.5px] leading-[1.85] text-[#0F172A]">
+                        {sentenceRisks.map((item) => {
+                          const isSelected = selectedSentence?.index === item.index;
+                          const riskClasses =
+                            item.risk === 'high'
+                              ? 'bg-[#FEF2F2] underline decoration-[#DC2626] decoration-wavy underline-offset-4 hover:bg-[#FEE2E2]'
+                              : item.risk === 'medium'
+                                ? 'bg-[#FFFBEB] underline decoration-[#D97706] underline-offset-4 hover:bg-[#FEF3C7]'
+                                : 'hover:bg-[#F1F5F9] hover:underline decoration-[#94A3B8] underline-offset-4';
+                          return (
+                            <span key={`${item.index}-${item.text.slice(0, 12)}`}>
+                              <button
+                                type="button"
+                                onClick={() => handleInspectSentence(item)}
+                                aria-label={`Inspect sentence ${item.index + 1} (${item.risk} AI risk)`}
+                                className={`inline text-left rounded-xs px-0.5 py-0.5 transition-colors cursor-pointer ${riskClasses} ${
+                                  isSelected ? 'ring-1 ring-[#1D4ED8] bg-[#EFF6FF]' : ''
+                                }`}
+                              >
+                                {item.text}
+                              </button>{' '}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {selectedSentence && (
+                      <div
+                        data-testid="sentence-fixes-drawer"
+                        className="pt-3 border-t border-[#E2E8F0] space-y-2.5"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="space-y-0.5 min-w-0">
+                            <p className="text-xs font-semibold text-[#0F172A]">
+                              Sentence {selectedSentence.index + 1} fixes
+                              <span aria-hidden="true" className="text-[#94A3B8]"> · </span>
+                              <span
+                                className={
+                                  selectedSentence.risk === 'high'
+                                    ? 'text-[#B91C1C]'
+                                    : selectedSentence.risk === 'medium'
+                                      ? 'text-[#B45309]'
+                                      : 'text-[#15803D]'
+                                }
+                              >
+                                {selectedSentence.risk === 'high'
+                                  ? 'High AI pattern risk'
+                                  : selectedSentence.risk === 'medium'
+                                    ? 'Moderate AI pattern risk'
+                                    : 'Low risk (clean)'}
+                              </span>
+                            </p>
+                            {selectedSentence.reasons.length > 0 && (
+                              <p className="text-xs text-[#64748B]">
+                                {selectedSentence.reasons.join(' · ')}
+                              </p>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedSentence(null);
+                              setSentenceAlts([]);
+                              setAltsError(null);
+                            }}
+                            aria-label="Close sentence fixes"
+                            className="p-1 text-[#64748B] hover:text-[#0F172A] rounded-md cursor-pointer shrink-0"
+                          >
+                            <X className="w-4 h-4" aria-hidden="true" />
+                          </button>
+                        </div>
+
+                        {altsLoading ? (
+                          <div className="space-y-2" aria-busy="true" aria-label="Loading sentence alternatives">
+                            <div className="h-10 bg-[#F1F5F9] rounded-lg" />
+                            <div className="h-10 bg-[#F1F5F9] rounded-lg" />
+                            <div className="h-10 bg-[#F1F5F9] rounded-lg" />
+                          </div>
+                        ) : altsError ? (
+                          <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#991B1B]">
+                            <span>{altsError}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleInspectSentence(selectedSentence)}
+                              className="px-2.5 py-1 bg-white border border-[#FCA5A5] rounded-md font-medium hover:bg-[#FEE2E2] cursor-pointer shrink-0"
+                            >
+                              Retry
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            {sentenceAlts.map((alt, idx) => (
+                              <button
+                                key={idx}
+                                type="button"
+                                onClick={() => handleReplaceSentence(selectedSentence.text, alt.text)}
+                                className="w-full text-left px-3 py-2.5 bg-white hover:bg-[#EFF6FF] border border-[#E2E8F0] hover:border-[#93C5FD] rounded-lg transition-colors cursor-pointer space-y-0.5"
+                              >
+                                <span className="block text-[11px] font-semibold uppercase tracking-wide text-[#475569]">
+                                  {alt.style} · Click to replace
+                                </span>
+                                <span className="block text-xs sm:text-sm text-[#0F172A] leading-relaxed">
+                                  {alt.text}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ) : showDiff && sameLanguageDiffAvailable ? (
                   <div
                     data-testid="word-diff-output"
                     className="flex-1 min-h-[210px] text-[15.5px] leading-[1.75] text-[#0F172A] whitespace-pre-wrap"

@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  analyzeSentenceRisks,
   analyzeTextProfile,
+  applyDeterministicDeAiCleanup,
   computeBurstiness,
   computeLexicalDiversity,
   computeNgramOverlap,
@@ -25,16 +27,27 @@ test('stripAiArtifacts removes AI preambles, sign-offs, markdown bolding, and in
   assert.ok(res.notes.length >= 3);
 });
 
-test('normalizeHumanPunctuation converts AI em-dashes and smart quotes to plain human typing', () => {
+test('normalizeHumanPunctuation and applyDeterministicDeAiCleanup strip em-dashes and wordy boilerplate', () => {
   const aiPunct = 'We missed the truck—and that’s on us. “Sorry,” he said.';
   assert.equal(normalizeHumanPunctuation(aiPunct), 'We missed the truck, and that\'s on us. "Sorry," he said.');
 
+  const cleaned = applyDeterministicDeAiCleanup(
+    'In order to utilize a wide range of tools—due to the fact that teams moved—we started early.'
+  );
+  assert.equal(cleaned, 'To use many different tools, because teams moved, we started early.');
+
   const riskyReport = analyzeTextProfile(
-    'However, it is worth noting that our robust system serves as a bridge—please reach out to support.'
+    "Remote work isn't a perk anymore. Software only goes so far—please reach out to support."
   );
   assert.equal(riskyReport.emDashCount, 1);
   assert.ok(riskyReport.clicheTotalCount >= 3);
-  assert.ok(riskyReport.structuralTells.length >= 2);
+
+  const sentenceRisks = analyzeSentenceRisks(
+    "Remote work isn't a perk anymore. I grabbed coffee before checking my inbox."
+  );
+  assert.equal(sentenceRisks.length, 2);
+  assert.equal(sentenceRisks[0].risk, 'high');
+  assert.equal(sentenceRisks[1].risk, 'low');
 });
 
 test('tokenizeWords supports multilingual Latin, Spanish accents, Japanese, and Arabic scripts', () => {

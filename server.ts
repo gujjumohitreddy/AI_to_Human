@@ -5,8 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
+  analyzeSentenceRisks,
   analyzeTextProfile,
-  normalizeHumanPunctuation,
+  applyDeterministicDeAiCleanup,
   stripAiArtifacts,
 } from './src/utils/linguistics.ts';
 import type {
@@ -21,6 +22,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const MODEL_ID = 'gemini-4-hydrogen';
+const FALLBACK_MODEL_ID = 'gemini-3.1-flash-lite';
 const MAX_INPUT_CHARS = 12000;
 
 function getAiClient(): GoogleGenAI {
@@ -29,7 +31,7 @@ function getAiClient(): GoogleGenAI {
     const err = new Error(
       'GEMINI_API_KEY is not configured. Add a valid key in Settings > Secrets to run live humanization.'
     ) as Error & { statusCode?: number; code?: string };
-    err.statusCode = 503;
+    err.statusCode = 500;
     err.code = 'API_KEY_MISSING';
     throw err;
   }
@@ -44,35 +46,123 @@ function getAiClient(): GoogleGenAI {
   });
 }
 
-async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
-  let lastError: unknown;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+function isRetryableModelError(err: unknown): boolean {
+  const e = err as { status?: number; message?: string };
+  const status = e?.status;
+  const msg = String(e?.message ?? '');
+  return (
+    status === 429 ||
+    status === 503 ||
+    (typeof status === 'number' && status >= 500) ||
+    msg.includes('UNAVAILABLE') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('high demand')
+  );
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise.finally(() => {
+      if (timer) clearTimeout(timer);
+    }),
+    new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        const err = new Error(`${label} timed out due to temporary high demand.`) as Error & {
+          status?: number;
+        };
+        err.status = 503;
+        reject(err);
+      }, ms);
+    }),
+  ]);
+}
+
+async function generateWithFallback(
+  ai: GoogleGenAI,
+  request: {
+    contents: string;
+    config: Parameters<GoogleGenAI['models']['generateContent']>[0]['config'];
+  }
+) {
+  try {
+    return await withTimeout(
+      ai.models.generateContent({
+        model: MODEL_ID,
+        contents: request.contents,
+        config: request.config,
+      }),
+      18000,
+      MODEL_ID
+    );
+  } catch (primaryErr: unknown) {
+    if (!isRetryableModelError(primaryErr)) {
+      throw primaryErr;
+    }
+    const { thinkingConfig: _omitThinking, ...fallbackConfig } = request.config ?? {};
+    // Automatically fall back to free-tier Gemini 3.1 Flash Lite when Gemini 4 Hydrogen is overloaded (503/429)
+    return await withTimeout(
+      ai.models.generateContent({
+        model: FALLBACK_MODEL_ID,
+        contents: request.contents,
+        config: fallbackConfig,
+      }),
+      18000,
+      FALLBACK_MODEL_ID
+    );
+  }
+}
+
+function safeParseModelJson<T>(rawText: string | undefined): T {
+  const cleaned = (rawText ?? '{}')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  return JSON.parse(cleaned || '{}') as T;
+}
+
+function unwrapErrorMessage(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
     try {
-      return await fn();
-    } catch (err: unknown) {
-      lastError = err;
-      const status = (err as { status?: number })?.status;
-      const isRetryable = status === 429 || (typeof status === 'number' && status >= 500);
-      if (!isRetryable || attempt === maxAttempts) {
-        throw err;
+      const parsed = JSON.parse(trimmed) as {
+        error?: { message?: string } | string;
+        message?: string;
+      };
+      if (typeof parsed.error === 'string' && parsed.error.trim()) return parsed.error.trim();
+      if (parsed.error && typeof parsed.error === 'object' && typeof parsed.error.message === 'string') {
+        return parsed.error.message.trim();
       }
-      await new Promise((resolve) => setTimeout(resolve, 400 * 2 ** (attempt - 1)));
+      if (typeof parsed.message === 'string' && parsed.message.trim()) return parsed.message.trim();
+    } catch {
+      return trimmed;
     }
   }
-  throw lastError;
+  return trimmed;
+}
+
+// Reverse proxies intercept 403/502/503/504 and replace JSON bodies with HTML error pages.
+// Always map those to proxy-safe JSON status codes (401/429/500) so the client gets clean JSON.
+function toProxySafeStatus(status: number): number {
+  if (status === 403) return 401;
+  if (status === 502 || status === 503 || status === 504) return 429;
+  return status >= 400 && status < 600 ? status : 500;
 }
 
 function formatApiError(err: unknown): { status: number; message: string; code: string } {
   const e = err as { status?: number; statusCode?: number; code?: string; message?: string };
   const status = e.statusCode ?? e.status ?? 500;
-  const rawMessage = e.message ?? 'Unexpected server error while contacting the language model.';
+  const rawMessage = unwrapErrorMessage(
+    e.message ?? 'Unexpected server error while contacting the language model.'
+  );
 
   if (e.code === 'API_KEY_MISSING') {
-    return { status: 503, message: rawMessage, code: 'API_KEY_MISSING' };
+    return { status: 500, message: rawMessage, code: 'API_KEY_MISSING' };
   }
   if (status === 403 || rawMessage.includes('PERMISSION_DENIED') || rawMessage.includes('API_KEY_INVALID')) {
     return {
-      status: 403,
+      status: 401,
       message: 'API access was rejected. Please verify your Gemini API key in Settings > Secrets.',
       code: 'API_KEY_INVALID',
     };
@@ -84,8 +174,15 @@ function formatApiError(err: unknown): { status: number; message: string; code: 
       code: 'RESOURCE_EXHAUSTED',
     };
   }
+  if (status === 503 || rawMessage.includes('UNAVAILABLE') || rawMessage.toLowerCase().includes('high demand')) {
+    return {
+      status: 429,
+      message: 'The AI model is experiencing temporary high demand. Wait a few seconds and click Try Again.',
+      code: 'MODEL_OVERLOADED',
+    };
+  }
   return {
-    status: status >= 400 && status < 600 ? status : 500,
+    status: toProxySafeStatus(status),
     message: rawMessage,
     code: e.code ?? 'GENERATION_FAILED',
   };
@@ -122,18 +219,22 @@ const INTENSITY_GUIDANCE: Record<HumanizeIntensity, string> = {
 };
 
 const ANTI_AI_DETECTOR_RULES = [
-  'CRITICAL ANTI-AI-DETECTOR CRAFT RULES:',
-  '- NEVER use em-dashes (—), en-dashes (–), or semicolons (;). Use plain periods, commas, or parentheses.',
-  '- NEVER use LLM transition openers: "However,", "Moreover,", "Furthermore,", "Additionally,", "Consequently,", "Ultimately,", "In conclusion,", "It is worth noting", "When it comes to".',
-  '- NEVER use RLHF assistant phrases: "reach out to", "need a hand?", "rest assured", "count on", "moving forward", "deeply apologize", "I understand your frustration", "seamless", "robust", "comprehensive", "leverage", "streamline", "elevate", "crucial", "vital", "pivotal", "delve", "tapestry", "testament", "foster", "navigate", "underscore", "serves as".',
-  '- NEVER use "not only ... but also" or neat three-item parallel lists.',
-  '- NEVER end with a cheerful wrap-up, rhetorical help question ("Need a hand?"), or moral summary sentence. End directly on the last real point.',
-  '- Break predictable rhythm: deliberately mix very short blunt sentences (4 to 8 words) next to longer natural thoughts (19 to 28 words). Allow occasional sentence-initial "And", "But", or "So" when natural.',
-  '- Prefer concrete, ordinary verbs and nouns over abstract corporate nouns (e.g., write "missed the deadline" instead of "experienced a scheduling delay"; "email our team" instead of "reach out to our support desk"; "use" instead of "utilize").',
+  'CRITICAL ANTI-AI-DETECTOR STYLOMETRY RULES (to avoid Grammarly / QuillBot AI detection):',
+  '- NEVER write in the "fake-casual LinkedIn humanizer" voice. Strictly BAN punchy dramatic hooks and antitheses like: "X isn\'t a Y anymore", "It\'s not just X, it\'s Y", "X only goes so far", "Here\'s the thing", "The truth is", "At the end of the day", "on the same page", "whether you\'re X or Y", "that\'s the only way".',
+  '- NEVER use formal LLM clichés or transitions: "Moreover,", "Furthermore,", "Additionally,", "However,", "Therefore,", "Consequently,", "Ultimately,", "In conclusion,", "It is important/worth noting", "When it comes to", "delve", "tapestry", "testament", "pivotal", "crucial", "vital", "seamless", "robust", "comprehensive", "leverage", "streamline", "elevate", "foster", "navigate", "underscore", "serves as", "reach out to", "need a hand?", "rest assured", "moving forward".',
+  '- NEVER use em-dashes (—), en-dashes (–), or semicolons (;). Only use regular periods, commas, parentheses, and question marks.',
+  '- DO NOT follow the symmetrical AI 3-part template (Hook -> Balanced explanation -> Neat moral summary). Start straight in the middle of the thought like an ordinary person typing a real note or paper, and stop cleanly once the facts are said.',
+  '- Use plain, slightly unpolished everyday phrasing and loose natural clauses ("mostly because", "though", "which meant", "if nobody", "even when") instead of glossy copywriter phrasing.',
+  '- Example of BAD "AI pretending to be human" (triggers 100% AI on Grammarly & QuillBot): "Remote work isn\'t a perk anymore. Software only goes so far. Managers must care because that\'s the only way to build trust."',
+  '- Example of GOOD genuine human writing: "Working from home is pretty routine now, and chat or video calls cover most of the day-to-day coordination when people are in different places. Even so, tools do not fix everything on their own. People usually trust a team when their manager actually checks in and notices when someone is stretched thin, rather than just adding another app."',
 ].join('\n');
 
 const app = express();
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '2mb' }));
+app.use('/api', (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true });
@@ -228,112 +329,106 @@ app.post('/api/humanize', async (req, res) => {
       .join('\n');
 
     // PASS 1: Deconstruct source draft and produce grounded human draft + structured metadata
-    const pass1Response = await withRetry(() =>
-      ai.models.generateContent({
-        model: MODEL_ID,
-        contents: userPrompt,
-        config: {
-          systemInstruction,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              humanizedText: {
-                type: Type.STRING,
-                description:
-                  'Clean, plainspoken, copy-ready human writing in the target language with zero em-dashes, zero AI clichés, and natural irregular sentence lengths.',
-              },
-              detectedLanguage: {
-                type: Type.STRING,
-                description: 'Detected language of the source text.',
-              },
-              toneAlignment: {
-                type: Type.STRING,
-                description: 'Short 3-6 word description of the final tone.',
-              },
-              removedUnwanted: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    original: {
-                      type: Type.STRING,
-                      description: 'Exact unwanted phrase, cliché, or fluff segment from the source.',
-                    },
-                    replacement: {
-                      type: Type.STRING,
-                      description: 'Human replacement phrase, or "(removed)" if cut.',
-                    },
-                    reason: {
-                      type: Type.STRING,
-                      description: 'Short 2-5 word reason (e.g., "AI intro filler", "Robotic cliché").',
-                    },
-                  },
-                  required: ['original', 'replacement', 'reason'],
-                },
-                description: 'Up to 6 concrete unwanted phrases removed or simplified.',
-              },
-              culturalNotes: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description: '2 concise notes explaining the key naturalization improvements.',
-              },
-              alternativeOpenings: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description: '2 plainspoken alternative opening sentences in the target language (no em-dashes).',
-              },
+    const pass1Response = await generateWithFallback(ai, {
+      contents: userPrompt,
+      config: {
+        systemInstruction,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            humanizedText: {
+              type: Type.STRING,
+              description:
+                'Clean, plainspoken, copy-ready human writing in the target language with zero em-dashes, zero AI clichés, and natural irregular sentence lengths.',
             },
-            required: [
-              'humanizedText',
-              'detectedLanguage',
-              'toneAlignment',
-              'removedUnwanted',
-              'culturalNotes',
-              'alternativeOpenings',
-            ],
+            detectedLanguage: {
+              type: Type.STRING,
+              description: 'Detected language of the source text.',
+            },
+            toneAlignment: {
+              type: Type.STRING,
+              description: 'Short 3-6 word description of the final tone.',
+            },
+            removedUnwanted: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  original: {
+                    type: Type.STRING,
+                    description: 'Exact unwanted phrase, cliché, or fluff segment from the source.',
+                  },
+                  replacement: {
+                    type: Type.STRING,
+                    description: 'Human replacement phrase, or "(removed)" if cut.',
+                  },
+                  reason: {
+                    type: Type.STRING,
+                    description: 'Short 2-5 word reason (e.g., "AI intro filler", "Robotic cliché").',
+                  },
+                },
+                required: ['original', 'replacement', 'reason'],
+              },
+              description: 'Up to 6 concrete unwanted phrases removed or simplified.',
+            },
+            culturalNotes: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: '2 concise notes explaining the key naturalization improvements.',
+            },
+            alternativeOpenings: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: '2 plainspoken alternative opening sentences in the target language (no em-dashes).',
+            },
           },
+          required: [
+            'humanizedText',
+            'detectedLanguage',
+            'toneAlignment',
+            'removedUnwanted',
+            'culturalNotes',
+            'alternativeOpenings',
+          ],
         },
-      })
-    );
+      },
+    });
 
-    const parsed = JSON.parse((pass1Response.text ?? '{}').trim()) as {
+    const parsed = safeParseModelJson<{
       humanizedText?: string;
       detectedLanguage?: string;
       toneAlignment?: string;
       removedUnwanted?: RemovedUnwantedItem[];
       culturalNotes?: string[];
       alternativeOpenings?: string[];
-    };
+    }>(pass1Response.text);
 
-    let candidateText = normalizeHumanPunctuation(
-      stripAiArtifacts((parsed.humanizedText ?? '').trim()).cleanedText
-    );
+    let candidateText = applyDeterministicDeAiCleanup((parsed.humanizedText ?? '').trim());
     if (!candidateText) {
-      res.status(502).json({ error: 'The model returned an empty rewrite. Please try again.' });
+      res.status(500).json({ error: 'The model returned an empty rewrite. Please try again.' });
       return;
     }
 
     let passesUsed = 1;
     const pass1Audit = analyzeTextProfile(candidateText, workingText);
+    const pass1SentenceRisks = analyzeSentenceRisks(candidateText, workingText);
+    const flaggedSentences = pass1SentenceRisks.filter((s) => s.risk !== 'low');
 
-    // PASS 2: Adversarial Anti-AI-Detector Polish Pass
-    // Always runs on Deep intensity, or automatically triggers whenever Pass 1 still carries AI tells, clichés, low burstiness, or source overlap
+    // PASS 2: Surgical Anti-Detector Rewrite — runs when Deep mode is selected or any sentence still flags AI tells/overlap
     const needsAdversarialPass =
       intensity === 'deep' ||
+      flaggedSentences.length > 0 ||
       pass1Audit.clicheTotalCount > 0 ||
       pass1Audit.emDashCount > 0 ||
-      pass1Audit.overlapPercent > 8 ||
-      (pass1Audit.sentenceCount >= 3 && pass1Audit.sentenceSpread < 8);
+      pass1Audit.overlapPercent > 8;
 
     if (needsAdversarialPass) {
-      const detectedIssues: string[] = [...pass1Audit.structuralTells];
-      if (pass1Audit.cliches.length > 0) {
-        detectedIssues.push(
-          `Remove these detected LLM phrases completely: ${pass1Audit.cliches.map((c) => `"${c.phrase}"`).join(', ')}`
-        );
-      }
+      const detectedIssues: string[] = [
+        ...pass1Audit.structuralTells,
+        ...flaggedSentences.map((s) => `Sentence "${s.text}" flagged: ${s.reasons.join('; ')}`),
+      ];
       if (pass1Audit.sharedPhrases.length > 0) {
         detectedIssues.push(
           `Reword these overlapping phrases from the original: ${pass1Audit.sharedPhrases.join(', ')}`
@@ -341,29 +436,30 @@ app.post('/api/humanize', async (req, res) => {
       }
 
       const pass2Instruction = [
-        'You are a blunt human editor fixing a draft that an AI detector just flagged as too smooth, symmetrical, and predictable.',
-        'Your job is to break the statistical LLM rhythm while preserving every single fact and staying in the exact requested target language and register.',
+        'You are a careful human writer revising a draft so it reads like ordinary, un-dramatic, real-world human writing—not an AI essay and NOT a punchy "AI humanizer" blog post.',
         ANTI_AI_DETECTOR_RULES,
-        'Rewrite tactics for Pass 2:',
-        '1. Replace predictable "smooth" word choices with slightly more specific, grounded everyday phrasing.',
-        '2. Reorder a clause or combine/split sentences so sentence lengths swing dramatically (for instance: a 6-word sentence, then a 23-word sentence, then an 11-word sentence).',
-        '3. Strip any subtle customer-service cadence, polite padding, or neat closing bow.',
-        '4. Keep plain keyboard punctuation only (periods, commas, question marks, straight apostrophes). Zero em-dashes, zero semicolons.',
+        'Strict Pass 2 adjustments:',
+        '1. Strip any slick aphorisms, rhetorical contrasts ("not X, it\'s Y", "X isn\'t Y anymore"), or neat summary endings.',
+        '2. Re-express ideas in straightforward, grounded everyday wording with organic clause flow (some plain shorter sentences, some natural winding multi-clause sentences with "because", "though", "which", or parentheses).',
+        '3. Do not over-polish! Real human writing is direct, slightly plain, and specific rather than dramatic or catchy.',
+        '4. Preserve every fact from the draft in the exact requested target language, with plain keyboard punctuation only.',
         `Target language: ${targetLanguage}. Mode: ${TONE_GUIDANCE[tone]}`,
       ].join('\n');
 
       const pass2Prompt = [
         detectedIssues.length > 0
-          ? `Specific AI-detector flags to eliminate:\n- ${detectedIssues.join('\n- ')}`
-          : 'Make the rhythm noticeably less symmetrical and less predictable than standard LLM prose.',
+          ? `Fix these flagged AI patterns:\n- ${detectedIssues.join('\n- ')}`
+          : 'Make this read like an ordinary, un-dramatic person wrote it from scratch without any catchy AI cadence or symmetrical structure.',
+        contextBrief ? `Keep this real-world context woven in naturally: ${contextBrief}` : '',
         '',
-        'Draft to humanize further:',
+        'Draft to revise:',
         candidateText,
-      ].join('\n');
+      ]
+        .filter(Boolean)
+        .join('\n');
 
-      const pass2Response = await withRetry(() =>
-        ai.models.generateContent({
-          model: MODEL_ID,
+      try {
+        const pass2Response = await generateWithFallback(ai, {
           contents: pass2Prompt,
           config: {
             systemInstruction: pass2Instruction,
@@ -375,22 +471,22 @@ app.post('/api/humanize', async (req, res) => {
                 finalText: {
                   type: Type.STRING,
                   description:
-                    'The final natural, uneven-cadence, genuinely human-sounding text in the target language with zero AI tells.',
+                    'Plainspoken, matter-of-fact, genuinely human-sounding revision in the target language.',
                 },
               },
               required: ['finalText'],
             },
           },
-        })
-      );
+        });
 
-      const pass2Parsed = JSON.parse((pass2Response.text ?? '{}').trim()) as { finalText?: string };
-      const cleanedPass2 = normalizeHumanPunctuation(
-        stripAiArtifacts((pass2Parsed.finalText ?? '').trim()).cleanedText
-      );
-      if (cleanedPass2) {
-        candidateText = cleanedPass2;
-        passesUsed = 2;
+        const pass2Parsed = safeParseModelJson<{ finalText?: string }>(pass2Response.text);
+        const cleanedPass2 = applyDeterministicDeAiCleanup((pass2Parsed.finalText ?? '').trim());
+        if (cleanedPass2) {
+          candidateText = cleanedPass2;
+          passesUsed = 2;
+        }
+      } catch {
+        // Keep the verified Pass 1 Gemini output if Pass 2 hits a transient upstream spike
       }
     }
 
@@ -407,7 +503,7 @@ app.post('/api/humanize', async (req, res) => {
     const outputReport = analyzeTextProfile(candidateText, workingText);
 
     const cleanOpenings = Array.isArray(parsed.alternativeOpenings)
-      ? parsed.alternativeOpenings.slice(0, 2).map((line) => normalizeHumanPunctuation(line))
+      ? parsed.alternativeOpenings.slice(0, 2).map((line) => applyDeterministicDeAiCleanup(line))
       : [];
 
     res.json({
@@ -424,11 +520,90 @@ app.post('/api/humanize', async (req, res) => {
       passesUsed,
       removedUnwanted,
       culturalNotes: Array.isArray(parsed.culturalNotes) ? parsed.culturalNotes.slice(0, 3) : [],
-      toneAlignment: parsed.toneAlignment || 'Natural & plainspoken',
+      toneAlignment: parsed.toneAlignment || 'Plainspoken & human',
       alternativeOpenings: cleanOpenings,
       sourceReport,
       outputReport,
     });
+  } catch (err: unknown) {
+    const formatted = formatApiError(err);
+    res.status(formatted.status).json({ error: formatted.message, code: formatted.code });
+  }
+});
+
+app.post('/api/sentence-alternatives', async (req, res) => {
+  try {
+    const body = req.body as {
+      sentence?: string;
+      fullText?: string;
+      targetLanguage?: string;
+      tone?: ToneProfileId;
+    };
+
+    const sentence = typeof body.sentence === 'string' ? body.sentence.trim() : '';
+    if (!sentence) {
+      res.status(400).json({ error: 'Select a sentence to generate human alternatives.' });
+      return;
+    }
+
+    const targetLanguage =
+      typeof body.targetLanguage === 'string' && body.targetLanguage.trim()
+        ? body.targetLanguage.trim()
+        : 'English';
+    const tone: ToneProfileId =
+      body.tone && body.tone in TONE_GUIDANCE ? body.tone : 'natural';
+    const fullText = typeof body.fullText === 'string' ? body.fullText.trim() : '';
+
+    const ai = getAiClient();
+    const response = await generateWithFallback(ai, {
+      contents: [
+        `Target language: ${targetLanguage}`,
+        fullText ? `Surrounding paragraph:\n${fullText}` : '',
+        `Sentence to rewrite into 3 distinct ordinary human alternatives:\n${sentence}`,
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+      config: {
+        systemInstruction: [
+          'Give 3 genuinely different, plainspoken, un-dramatic human rewrites for the selected sentence.',
+          ANTI_AI_DETECTOR_RULES,
+          `Tone: ${TONE_GUIDANCE[tone]}`,
+          'Option 1: Very plain and matter-of-fact. Option 2: Slightly looser everyday spoken phrasing. Option 3: Concrete and concise.',
+        ].join('\n'),
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            alternatives: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  style: { type: Type.STRING },
+                  text: { type: Type.STRING },
+                },
+                required: ['style', 'text'],
+              },
+            },
+          },
+          required: ['alternatives'],
+        },
+      },
+    });
+
+    const parsed = safeParseModelJson<{
+      alternatives?: Array<{ style: string; text: string }>;
+    }>(response.text);
+
+    const alternatives = Array.isArray(parsed.alternatives)
+      ? parsed.alternatives.slice(0, 3).map((item) => ({
+          style: item.style || 'Plain',
+          text: applyDeterministicDeAiCleanup(item.text || ''),
+        }))
+      : [];
+
+    res.json({ alternatives: alternatives.filter((a) => a.text.length > 0) });
   } catch (err: unknown) {
     const formatted = formatApiError(err);
     res.status(formatted.status).json({ error: formatted.message, code: formatted.code });
@@ -484,53 +659,50 @@ app.post('/api/chat', async (req, res) => {
       .map((m) => `${m.role === 'user' ? 'User' : 'Partner'}: ${m.content.trim()}`)
       .join('\n\n');
 
-    const response = await withRetry(() =>
-      ai.models.generateContent({
-        model: MODEL_ID,
-        contents: `Conversation so far:\n\n${transcript}\n\nRespond to the latest User message in ${targetLanguage}.`,
-        config: {
-          systemInstruction,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              reply: {
-                type: Type.STRING,
-                description: 'Natural, empathetic human response in the target language.',
-              },
-              culturalInsight: {
-                type: Type.STRING,
-                description:
-                  'One concise sentence explaining the cultural or pragmatic nuance used in this phrasing (written in English so the user understands why it works).',
-              },
-              empathyCue: {
-                type: Type.STRING,
-                description: 'Short 3-6 word emotional posture tag (e.g., "Validates worry before advising").',
-              },
-              suggestedFollowUps: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description:
-                  '3 short, actionable steering instructions the user could click next (e.g., "Make it warmer", "Shorten for text message", "Add a gentle boundary").',
-              },
+    const response = await generateWithFallback(ai, {
+      contents: `Conversation so far:\n\n${transcript}\n\nRespond to the latest User message in ${targetLanguage}.`,
+      config: {
+        systemInstruction,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            reply: {
+              type: Type.STRING,
+              description: 'Natural, empathetic human response in the target language.',
             },
-            required: ['reply', 'culturalInsight', 'empathyCue', 'suggestedFollowUps'],
+            culturalInsight: {
+              type: Type.STRING,
+              description:
+                'One concise sentence explaining the cultural or pragmatic nuance used in this phrasing (written in English so the user understands why it works).',
+            },
+            empathyCue: {
+              type: Type.STRING,
+              description: 'Short 3-6 word emotional posture tag (e.g., "Validates worry before advising").',
+            },
+            suggestedFollowUps: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description:
+                '3 short, actionable steering instructions the user could click next (e.g., "Make it warmer", "Shorten for text message", "Add a gentle boundary").',
+            },
           },
+          required: ['reply', 'culturalInsight', 'empathyCue', 'suggestedFollowUps'],
         },
-      })
-    );
+      },
+    });
 
-    const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+    const parsed = safeParseModelJson<{
       reply?: string;
       culturalInsight?: string;
       empathyCue?: string;
       suggestedFollowUps?: string[];
-    };
+    }>(response.text);
 
     const reply = (parsed.reply ?? '').trim();
     if (!reply) {
-      res.status(502).json({ error: 'Received an empty response. Please try again.' });
+      res.status(500).json({ error: 'Received an empty response. Please try again.' });
       return;
     }
 
@@ -577,42 +749,39 @@ app.post('/api/rehumanize-phrases', async (req, res) => {
     }
 
     const ai = getAiClient();
-    const response = await withRetry(() =>
-      ai.models.generateContent({
-        model: MODEL_ID,
-        contents: [
-          `Target language: ${targetLanguage}`,
-          flaggedPhrases.length > 0
-            ? `Eliminate these overlapping or robotic phrases completely: ${flaggedPhrases.join(', ')}`
-            : 'Rewrite the text to remove any stiff cadence or source-phrase overlap.',
-          referenceSource ? `\nReference source (avoid sharing any 3-word sequences with this):\n${referenceSource}` : '',
-          `\nCurrent text to refine:\n${text}`,
-        ].join('\n'),
-        config: {
-          systemInstruction:
-            'You are a precision human copy-editor. Rewrite the current text so it sounds effortlessly human, has varied sentence rhythm, preserves all facts and warmth, and shares zero verbatim 3-word sequences with the reference source or AI cliché list.',
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              refinedText: { type: Type.STRING },
-              summary: { type: Type.STRING },
-            },
-            required: ['refinedText', 'summary'],
+    const response = await generateWithFallback(ai, {
+      contents: [
+        `Target language: ${targetLanguage}`,
+        flaggedPhrases.length > 0
+          ? `Eliminate these overlapping or robotic phrases completely: ${flaggedPhrases.join(', ')}`
+          : 'Rewrite the text to remove any stiff cadence or source-phrase overlap.',
+        referenceSource ? `\nReference source (avoid sharing any 3-word sequences with this):\n${referenceSource}` : '',
+        `\nCurrent text to refine:\n${text}`,
+      ].join('\n'),
+      config: {
+        systemInstruction:
+          'You are a precision human copy-editor. Rewrite the current text so it sounds effortlessly human, has varied sentence rhythm, preserves all facts and warmth, and shares zero verbatim 3-word sequences with the reference source or AI cliché list.',
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            refinedText: { type: Type.STRING },
+            summary: { type: Type.STRING },
           },
+          required: ['refinedText', 'summary'],
         },
-      })
-    );
+      },
+    });
 
-    const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+    const parsed = safeParseModelJson<{
       refinedText?: string;
       summary?: string;
-    };
+    }>(response.text);
 
-    const refinedText = (parsed.refinedText ?? '').trim();
+    const refinedText = applyDeterministicDeAiCleanup((parsed.refinedText ?? '').trim());
     if (!refinedText) {
-      res.status(502).json({ error: 'Refinement returned empty text. Please try again.' });
+      res.status(500).json({ error: 'Refinement returned empty text. Please try again.' });
       return;
     }
 
@@ -628,8 +797,40 @@ app.post('/api/rehumanize-phrases', async (req, res) => {
   }
 });
 
+// Ensure unknown /api/* paths always return JSON (never fall through to HTML index.html)
+app.all('/api/*', (_req, res) => {
+  res.status(404).json({ error: 'API endpoint not found.', code: 'NOT_FOUND' });
+});
+
+// Ensure Express body-parser or middleware errors on /api/* return clean JSON (never HTML)
+app.use(
+  (
+    err: Error & { status?: number; statusCode?: number; type?: string },
+    req: express.Request,
+    res: express.Response,
+    next: express.NextFunction
+  ) => {
+    if (!req.path.startsWith('/api')) {
+      next(err);
+      return;
+    }
+    const status = err.statusCode ?? err.status ?? 400;
+    const message =
+      err.type === 'entity.too.large'
+        ? 'Your text is too large for a single request. Split it into smaller parts and try again.'
+        : err.type === 'entity.parse.failed'
+          ? 'Invalid request payload sent to the server.'
+          : err.message || 'Server error while handling the API request.';
+    res.status(toProxySafeStatus(status)).json({ error: message, code: 'REQUEST_ERROR' });
+  }
+);
+
 async function startServer() {
-  const isProd = process.env.NODE_ENV === 'production';
+  const distDir = path.resolve(__dirname, 'dist');
+  const distIndexPath = path.join(distDir, 'index.html');
+  const isProd =
+    process.env.NODE_ENV === 'production' ||
+    (process.env.NODE_ENV !== 'development' && fs.existsSync(distIndexPath));
   const port = Number(process.env.PORT) || 3000;
 
   if (!isProd) {
@@ -640,12 +841,10 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
-      const indexHtml = path.join(distDir, 'index.html');
-      if (fs.existsSync(indexHtml)) {
-        res.sendFile(indexHtml);
+      if (fs.existsSync(distIndexPath)) {
+        res.sendFile(distIndexPath);
       } else {
         res.status(404).send('Build artifacts not found. Run npm run build first.');
       }

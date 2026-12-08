@@ -48,6 +48,14 @@ export interface ClicheMatch {
   count: number;
 }
 
+export interface SentenceRiskReport {
+  index: number;
+  text: string;
+  wordCount: number;
+  risk: 'low' | 'medium' | 'high';
+  reasons: string[];
+}
+
 export interface LinguisticReport {
   wordCount: number;
   charCount: number;

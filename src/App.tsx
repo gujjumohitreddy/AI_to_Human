@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ConversationView } from './components/ConversationView';
 import { HistoryView } from './components/HistoryView';
 import { OriginalityView } from './components/OriginalityView';
+import { OfflineIndicator } from './components/PWAInstallButton';
 import { StudioView } from './components/StudioView';
 import { TopBar } from './components/TopBar';
 import { INITIAL_SEED_HISTORY } from './data/presets';
@@ -55,6 +56,20 @@ export default function App() {
 
   // Persisted history archive
   const [history, setHistory] = useState<HumanizeResult[]>(() => loadStoredHistory());
+
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const incoming = params.get('text')?.trim();
+      if (incoming) {
+        setSourceText(incoming);
+        setActiveResult(null);
+        setActiveTab('studio');
+      }
+    } catch {
+      // Ignore URL parsing issues
+    }
+  }, []);
 
   useEffect(() => {
     try {
@@ -192,6 +207,8 @@ export default function App() {
           <span>Local-first history · Deterministic 3-gram originality &amp; cadence verification</span>
         </div>
       </footer>
+
+      <OfflineIndicator />
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Check, Copy, RotateCcw, Send, ShieldCheck } from 'lucide-react';
 import { CONVERSATION_STARTERS, LANGUAGES, TONE_PROFILES } from '../data/presets';
 import type { ChatTurn, ConversationMode, ConversationStarter, ToneProfileId } from '../types';
+import { postJson } from '../utils/apiClient';
 
 interface ConversationViewProps {
   turns: ChatTurn[];
@@ -61,22 +62,13 @@ export function ConversationView({
     setIsSending(true);
 
     try {
-      const response = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          messages: nextTurns.map((t) => ({ role: t.role, content: t.content })),
-          targetLanguage,
-          tone,
-          relationshipContext,
-          mode,
-        }),
+      const data = await postJson<ChatTurn>('/api/chat', {
+        messages: nextTurns.map((t) => ({ role: t.role, content: t.content })),
+        targetLanguage,
+        tone,
+        relationshipContext,
+        mode,
       });
-
-      const data = (await response.json()) as ChatTurn & { error?: string };
-      if (!response.ok) {
-        throw new Error(data.error || 'Could not generate a response right now.');
-      }
 
       onTurnsChange([...nextTurns, data]);
     } catch (err: unknown) {

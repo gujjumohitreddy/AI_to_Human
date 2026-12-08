@@ -1,4 +1,10 @@
-import type { ClicheMatch, DiffToken, HumanizeResult, LinguisticReport } from '../types';
+import type {
+  ClicheMatch,
+  DiffToken,
+  HumanizeResult,
+  LinguisticReport,
+  SentenceRiskReport,
+} from '../types';
 
 interface ClichePattern {
   phrase: string;
@@ -36,6 +42,11 @@ const AI_CLICHE_PATTERNS: ClichePattern[] = [
   { phrase: 'moving forward', regex: /\bmoving\s+forward\b/gi, reason: 'Corporate boilerplate transition' },
   { phrase: 'deeply apologize for any inconvenience', regex: /\b(?:deeply|sincerely)\s+apologize\s+for\s+any\s+inconvenience\b/gi, reason: 'Scripted automated apology' },
   { phrase: 'please do not hesitate to', regex: /\bplease\s+do\s+not\s+hesitate\s+to\b/gi, reason: 'Templated customer-service sign-off' },
+  { phrase: 'isn\'t just / isn\'t ... anymore', regex: /\b(?:isn't|is\s+not|aren't|are\s+not)\s+(?:just|merely|only)\b|\b(?:isn't|aren't)\s+a\s+\w+\s+anymore\b/gi, reason: 'AI "punchy humanizer" antithesis' },
+  { phrase: 'only goes so far', regex: /\bonly\s+goes?\s+so\s+far\b/gi, reason: 'Overused LLM blog transition' },
+  { phrase: 'here\'s the thing / truth is', regex: /\b(?:here's\s+the\s+thing|the\s+truth\s+is|at\s+the\s+end\s+of\s+the\s+day)\b/gi, reason: 'Synthetic fake-casual opener' },
+  { phrase: 'on the same page', regex: /\bon\s+the\s+same\s+page\b/gi, reason: 'High-probability LLM idiom' },
+  { phrase: 'whether you\'re ... or', regex: /\bwhether\s+you(?:'re|\s+are)\b/gi, reason: 'Predictable LLM framing hook' },
   { phrase: 'cabe destacar', regex: /\bcabe\s+destacar\b/gi, reason: 'Formulaic Spanish AI filler' },
   { phrase: 'en el mundo actual', regex: /\ben\s+el\s+mundo\s+actual\b/gi, reason: 'Generic Spanish AI opening' },
   { phrase: 'il est important de noter', regex: /\bil\s+est\s+important\s+de\s+noter\b/gi, reason: 'Formulaic French AI filler' },
@@ -140,6 +151,107 @@ export function normalizeHumanPunctuation(text: string): string {
     .replace(/\s+([,.;!?])/g, '$1')
     .replace(/[ \t]{2,}/g, ' ')
     .trim();
+}
+
+const SAFE_WORDY_REPLACEMENTS: Array<[RegExp, string]> = [
+  [/\bin order to\b/gi, 'to'],
+  [/\bdue to the fact that\b/gi, 'because'],
+  [/\bat this point in time\b/gi, 'right now'],
+  [/\ba wide range of\b/gi, 'many different'],
+  [/\ba large number of\b/gi, 'many'],
+  [/\butilize\b/gi, 'use'],
+  [/\butilizing\b/gi, 'using'],
+  [/\butilized\b/gi, 'used'],
+  [/\bcommence\b/gi, 'start'],
+  [/\bterminate\b/gi, 'end'],
+  [/\bsubsequently\b/gi, 'then'],
+  [/\bprior to\b/gi, 'before'],
+];
+
+/**
+ * Deterministic, meaning-preserving non-LLM cleanup pass that strips residual
+ * AI copy-paste formatting, typographic tells, and overly wordy boilerplate phrases.
+ */
+export function applyDeterministicDeAiCleanup(text: string): string {
+  let out = normalizeHumanPunctuation(stripAiArtifacts(text).cleanedText);
+  for (const [pattern, replacement] of SAFE_WORDY_REPLACEMENTS) {
+    out = out.replace(pattern, (match) => {
+      // Preserve leading capitalization if phrase began a sentence
+      if (match[0] && match[0] === match[0].toUpperCase() && match[0] !== match[0].toLowerCase()) {
+        return replacement[0].toUpperCase() + replacement.slice(1);
+      }
+      return replacement;
+    });
+  }
+  return out.replace(/[ \t]{2,}/g, ' ').trim();
+}
+
+/**
+ * Pinpoints AI-detector risk per individual sentence so users can see
+ * exactly which sentences carry LLM tells and swap them one by one.
+ */
+export function analyzeSentenceRisks(
+  text: string,
+  referenceSource?: string
+): SentenceRiskReport[] {
+  const sentences = splitSentences(text);
+  if (sentences.length === 0) return [];
+
+  const lengths = sentences.map((s) => tokenizeWords(s).length);
+  const avgLen = lengths.reduce((sum, n) => sum + n, 0) / lengths.length;
+
+  return sentences.map((sentence, idx) => {
+    const wordCount = lengths[idx];
+    const reasons: string[] = [];
+
+    const cliches = detectAiCliches(sentence);
+    if (cliches.length > 0) {
+      reasons.push(`AI phrase: "${cliches[0].phrase}" (${cliches[0].reason})`);
+    }
+
+    if (/[—;]/.test(sentence)) {
+      reasons.push('Contains em-dash or semicolon break');
+    }
+
+    if (
+      /^(?:Moreover|Furthermore|Additionally|However|Therefore|Consequently|Ultimately|In conclusion|Overall|In summary)\b/i.test(
+        sentence
+      )
+    ) {
+      reasons.push('Formulaic AI transition opener');
+    }
+
+    if (
+      idx >= 2 &&
+      Math.abs(wordCount - lengths[idx - 1]) <= 2 &&
+      Math.abs(lengths[idx - 1] - lengths[idx - 2]) <= 2 &&
+      Math.abs(wordCount - avgLen) <= 3
+    ) {
+      reasons.push('Uniform sentence length with prior lines');
+    }
+
+    if (referenceSource && referenceSource.trim().length > 0) {
+      const overlap = computeNgramOverlap(referenceSource, sentence, 3);
+      if (overlap.overlapPercent >= 25) {
+        reasons.push(`Shares ${overlap.overlapPercent.toFixed(0)}% phrasing with source`);
+      }
+    }
+
+    let risk: 'low' | 'medium' | 'high' = 'low';
+    if (reasons.length >= 2 || cliches.length > 0) {
+      risk = 'high';
+    } else if (reasons.length === 1) {
+      risk = 'medium';
+    }
+
+    return {
+      index: idx,
+      text: sentence,
+      wordCount,
+      risk,
+      reasons,
+    };
+  });
 }
 
 /**

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { LANGUAGES } from '../data/presets';
 import { analyzeTextProfile } from '../utils/linguistics';
+import { postJson } from '../utils/apiClient';
 
 interface OriginalityViewProps {
   referenceText: string;
@@ -66,23 +67,17 @@ export function OriginalityView({
     setRefineNote(null);
 
     try {
-      const response = await fetch('/api/rehumanize-phrases', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: candidateText,
-          referenceSource: referenceText,
-          flaggedPhrases: flaggedList,
-          targetLanguage,
-        }),
-      });
-      const data = (await response.json()) as {
+      const data = await postJson<{
         refinedText?: string;
         summary?: string;
-        error?: string;
-      };
-      if (!response.ok || !data.refinedText) {
-        throw new Error(data.error || 'Could not refine flagged phrases right now.');
+      }>('/api/rehumanize-phrases', {
+        text: candidateText,
+        referenceSource: referenceText,
+        flaggedPhrases: flaggedList,
+        targetLanguage,
+      });
+      if (!data.refinedText) {
+        throw new Error('Could not refine flagged phrases right now.');
       }
 
       onCandidateTextChange(data.refinedText);
