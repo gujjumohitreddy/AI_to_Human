@@ -51,7 +51,8 @@ test('parseApiResponseText parses valid JSON success and API error responses', (
   assert.equal(okRes.ok, true);
   assert.deepEqual(okRes.data, { ok: true });
 
-  const errRes = parseApiResponseText('{"error":"Rate limit reached."}', 429, false, 'application/json');
+  const errRes = parseApiResponseText('{"error":"Rate limit reached.","code":"RESOURCE_EXHAUSTED"}', 429, false, 'application/json');
   assert.equal(errRes.ok, false);
   assert.equal(errRes.error, 'Rate limit reached.');
+  assert.equal(errRes.code, 'RESOURCE_EXHAUSTED');
 });

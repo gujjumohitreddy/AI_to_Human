@@ -3,9 +3,11 @@ import { ConversationView } from './components/ConversationView';
 import { HistoryView } from './components/HistoryView';
 import { OriginalityView } from './components/OriginalityView';
 import { OfflineIndicator } from './components/PWAInstallButton';
+import { SettingsModal } from './components/SettingsModal';
 import { StudioView } from './components/StudioView';
 import { TopBar } from './components/TopBar';
 import { INITIAL_SEED_HISTORY } from './data/presets';
+import { checkServerHealth, type ServerHealthStatus } from './utils/apiClient';
 import type {
   AppTab,
   ChatTurn,
@@ -56,13 +58,40 @@ export default function App() {
 
   // Persisted history archive
   const [history, setHistory] = useState<HumanizeResult[]>(() => loadStoredHistory());
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [serverHealth, setServerHealth] = useState<ServerHealthStatus | null>(null);
+
+  useEffect(() => {
+    void checkServerHealth()
+      .then((res) => setServerHealth(res))
+      .catch(() => setServerHealth(null));
+  }, []);
 
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
-      const incoming = params.get('text')?.trim();
-      if (incoming) {
-        setSourceText(incoming);
+      const hashParams = window.location.hash.startsWith('#')
+        ? new URLSearchParams(window.location.hash.slice(1))
+        : null;
+
+      const requestedTab = params.get('tab');
+      if (
+        requestedTab === 'studio' ||
+        requestedTab === 'conversation' ||
+        requestedTab === 'originality' ||
+        requestedTab === 'history'
+      ) {
+        setActiveTab(requestedTab);
+      }
+
+      const incomingDirect = hashParams?.get('text')?.trim() || params.get('text')?.trim() || '';
+      const sharedTitle = params.get('title')?.trim() || '';
+      const sharedUrl = params.get('url')?.trim() || '';
+      const combinedShare =
+        incomingDirect || [sharedTitle, sharedUrl].filter(Boolean).join('\n').trim();
+
+      if (combinedShare) {
+        setSourceText(combinedShare);
         setActiveResult(null);
         setActiveTab('studio');
       }
@@ -136,7 +165,13 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A]">
-      <TopBar activeTab={activeTab} onSelectTab={setActiveTab} onNewDraft={handleNewDraft} />
+      <TopBar
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        onNewDraft={handleNewDraft}
+        onOpenSettings={() => setSettingsOpen(true)}
+        serverHealth={serverHealth}
+      />
 
       <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
         {activeTab === 'studio' && (
@@ -158,6 +193,7 @@ export default function App() {
             onSaveToHistory={handleSaveToHistory}
             onOpenInOriginality={handleOpenInOriginality}
             onRefineInChat={handleRefineInChat}
+            onOpenSettings={() => setSettingsOpen(true)}
           />
         )}
 
@@ -207,6 +243,12 @@ export default function App() {
           <span>Local-first history · Deterministic 3-gram originality &amp; cadence verification</span>
         </div>
       </footer>
+
+      <SettingsModal
+        isOpen={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onHealthChange={setServerHealth}
+      />
 
       <OfflineIndicator />
     </div>

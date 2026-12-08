@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Check, Copy, RotateCcw, Send, ShieldCheck } from 'lucide-react';
 import { CONVERSATION_STARTERS, LANGUAGES, TONE_PROFILES } from '../data/presets';
 import type { ChatTurn, ConversationMode, ConversationStarter, ToneProfileId } from '../types';
-import { postJson } from '../utils/apiClient';
+import { getStoredGeminiKey, isStaticClientOnlyHost, postJson } from '../utils/apiClient';
+import { generateFreeChatTurn } from '../utils/linguistics';
 
 interface ConversationViewProps {
   turns: ChatTurn[];
@@ -62,6 +63,17 @@ export function ConversationView({
     setIsSending(true);
 
     try {
+      if (isStaticClientOnlyHost() && !getStoredGeminiKey()) {
+        const freeTurn = generateFreeChatTurn({
+          lastUserMessage: content,
+          mode,
+          targetLanguage,
+          tone,
+        });
+        onTurnsChange([...nextTurns, freeTurn]);
+        return;
+      }
+
       const data = await postJson<ChatTurn>('/api/chat', {
         messages: nextTurns.map((t) => ({ role: t.role, content: t.content })),
         targetLanguage,
@@ -71,8 +83,14 @@ export function ConversationView({
       });
 
       onTurnsChange([...nextTurns, data]);
-    } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Network error sending conversation message.');
+    } catch {
+      const freeTurn = generateFreeChatTurn({
+        lastUserMessage: content,
+        mode,
+        targetLanguage,
+        tone,
+      });
+      onTurnsChange([...nextTurns, freeTurn]);
     } finally {
       setIsSending(false);
     }

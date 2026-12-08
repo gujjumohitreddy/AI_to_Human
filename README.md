@@ -1,54 +1,50 @@
-# VerbaHuman
+# VerbaHuman — Free AI-to-Human Studio (Zero API Keys Required)
 
-An open-source, multilingual AI-to-human text conversation and naturalization studio built for empathetic, context-aware, high-originality communication.
+An open-source, multilingual AI-to-human text conversation and naturalization studio built for empathetic, context-aware, high-originality writing. **Works 100% free with zero API keys required** across Web, Localhost, Windows, macOS, Linux, Android, and Chrome/Edge Extension.
 
-## Core Capabilities
+## Direct Web URL & Downloads
 
-- **Humanize Studio**: Transforms robotic, stiff, or AI-generated drafts into natural, culturally authentic prose across 15+ languages with selectable empathy profiles, rewrite intensity, context briefs, side-by-side word diffs, and alternative openings.
-- **Empathetic Multilingual Conversation**: Supports multi-turn context-aware dialogue and a Reply Coach mode for drafting culturally nuanced responses, complete with real-time cultural insights and quick tone-steering controls.
-- **Originality & Human-Cadence Audit**: Deterministic linguistic engine measuring exact 3-gram source overlap (`100 - overlap%` originality), sentence-length burstiness (coefficient of variation), length-adjusted lexical diversity, and AI cliché detection, paired with one-click phrase re-humanization.
-- **Local Session Archive**: Searchable, filterable history persisted in browser storage with Markdown export and instant reload into the studio.
+- **Live Web App (No Setup / No API Key):** https://gujjumohitreddy.github.io/AI_to_Human/
+- **Repository:** https://github.com/gujjumohitreddy/AI_to_Human
 
-## Architecture
+| Platform | Package / Method | Download / Open |
+| --- | --- | --- |
+| **Web URL** | Works directly in any browser (Zero-Key Free Mode) | [Open Web App](https://gujjumohitreddy.github.io/AI_to_Human/) |
+| **Windows** | Portable Desktop App Launcher (`VerbaHuman-Windows-v2.0.0.zip`) | [Download for Windows](https://github.com/gujjumohitreddy/AI_to_Human/releases/latest/download/VerbaHuman-Windows-v2.0.0.zip) |
+| **macOS** | Mac App Launcher Bundle (`VerbaHuman-macOS-v2.0.0.zip`) | [Download for macOS](https://github.com/gujjumohitreddy/AI_to_Human/releases/latest/download/VerbaHuman-macOS-v2.0.0.zip) |
+| **Linux** | Desktop Bundle & Launcher (`VerbaHuman-Linux-v2.0.0.tar.gz`) | [Download for Linux](https://github.com/gujjumohitreddy/AI_to_Human/releases/latest/download/VerbaHuman-Linux-v2.0.0.tar.gz) |
+| **Android** | Installable PWA + Offline Bundle (`VerbaHuman-Android-PWA-v2.0.0.zip`) | [Download for Android](https://github.com/gujjumohitreddy/AI_to_Human/releases/latest/download/VerbaHuman-Android-PWA-v2.0.0.zip) |
+| **Chrome / Edge Extension** | Manifest V3 Extension (`VerbaHuman-Chrome-Extension-v2.0.0.zip`) | [Download Extension](https://github.com/gujjumohitreddy/AI_to_Human/releases/latest/download/VerbaHuman-Chrome-Extension-v2.0.0.zip) |
 
-- **Frontend**: React 19, TypeScript, Tailwind CSS v4, Lucide icons (`src/App.tsx`, `src/components/*`).
-- **Isomorphic Linguistic Engine**: Pure, zero-dependency text metrics & diffing (`src/utils/linguistics.ts`) verified by `node:test` unit tests (`src/utils/linguistics.test.ts`).
-- **Backend Proxy**: Express server (`server.ts`) mounting Vite middleware in development and exposing server-side `/api/humanize`, `/api/chat`, and `/api/rehumanize-phrases` endpoints powered by `@google/genai` (`gemini-4-hydrogen`).
+## Project Highlights
 
-## Quick Start
+- **100% Free & Zero API Keys Needed:** Built-in deterministic de-AI & cadence engine runs locally in the browser, extension, desktop bundles, and server with zero API keys, zero rate limits, and zero sign-ups. (Optional Gemini API key support is still available under **Apps & Setup** if you ever want multi-pass LLM translation.)
+- **Humanize Studio:** Strips LLM clichés, chatbot preambles/outros, markdown clutter, em-dashes, participial tails, and uniform sentence pacing, with selectable modes (`Natural`, `Empathetic`, `Concise`, `Fluency`, `Formal`, `Academic`), side-by-side word diffs, and Pinpoint AI sentence alternatives.
+- **Originality & AI-Risk Audit:** Deterministic linguistic engine measuring 3-gram source overlap (`100 - overlap%`), sentence-length burstiness, lexical diversity, and estimated AI-detector pattern risk.
+- **Empathetic Multilingual Conversation:** Reply Coach & dialogue workspace with tone-steering and local session archive in browser storage.
+- **Works Everywhere:** Direct Web URL, Localhost (`npm run dev`), Chrome/Edge Extension (right-click context menu + direct popup rewrite + replace-on-page), and installable PWA App with Android Share Target.
 
-1. Copy `.env.example` to `.env` and set `GEMINI_API_KEY`.
-2. Install dependencies:
-   ```bash
-   npm install
-   ```
-3. Run the unit tests:
-   ```bash
-   npx tsx --test src/utils/linguistics.test.ts
-   ```
-4. Start the full-stack server on port `3000`:
-   ```bash
-   npm run dev
-   ```
-5. Build and run in production:
-   ```bash
-   npm run build
-   npm start
-   ```
+## Run Locally (Optional Developer Setup)
 
-## Install as Mobile App (Android / iOS PWA)
+```bash
+git clone https://github.com/gujjumohitreddy/AI_to_Human.git
+cd AI_to_Human
+npm install
+npm test
+npm run dev
+```
 
-VerbaHuman is an installable Progressive Web App (PWA) with a Web App Manifest, service worker, and icons:
+Open `http://localhost:3000` in your browser — works immediately without any `.env` or API key.
 
-- **Android (Chrome)**: Open your deployed Web Link URL in Chrome, tap **Install App** in the top bar (or Chrome menu `⋮` → **Install app** / **Add to Home screen**) to install it as a standalone app without sideloading an APK.
-- **iOS (Safari)**: Open the Web Link URL in Safari, tap **Share** → **Add to Home Screen**.
-- **Desktop (Chrome / Edge)**: Click **Install App** in the top bar or the address bar install icon.
+## Install as Mobile / Desktop App (PWA)
 
-## Chrome Extension
+- **Android (Chrome):** Open https://gujjumohitreddy.github.io/AI_to_Human/ in Chrome, tap **Install App** (or `⋮` → **Install app**) to install it as a standalone app with Android Share Target support.
+- **iOS (Safari):** Open the Web URL in Safari, tap **Share** → **Add to Home Screen**.
+- **Desktop (Chrome / Edge):** Click **Install App** in the top bar or download the **Windows / macOS / Linux** release bundle above.
 
-A ready-to-load Manifest V3 extension is included in `chrome-extension/`:
+## Chrome / Edge Extension Setup
 
-1. Open `chrome://extensions` in Chrome and enable **Developer mode**.
-2. Click **Load unpacked** and select the `chrome-extension/` folder.
-3. Click the VerbaHuman extension icon, confirm your deployed Web App URL, and click **Grab Selection** → **Open & Humanize**.
-
+1. Download [VerbaHuman-Chrome-Extension-v2.0.0.zip](https://github.com/gujjumohitreddy/AI_to_Human/releases/latest/download/VerbaHuman-Chrome-Extension-v2.0.0.zip) and unzip it (or use the `chrome-extension/` folder).
+2. Open `chrome://extensions` and enable **Developer mode**.
+3. Click **Load unpacked** and select the unzipped folder.
+4. Highlight text on any page and click the extension icon → **Grab Selection** → **Humanize Free** (or right-click selected text → **Humanize with VerbaHuman**).

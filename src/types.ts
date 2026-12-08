@@ -74,6 +74,10 @@ export interface LinguisticReport {
   overlapPercent: number;
   sharedPhrases: string[];
   humanCadenceScore: number;
+  aiLikelihoodScore?: number;
+  aiRiskLevel?: 'low' | 'moderate' | 'high';
+  contractionCount?: number;
+  participialTailCount?: number;
 }
 
 export interface HumanizeResult {
@@ -90,6 +94,8 @@ export interface HumanizeResult {
   culturalNotes: string[];
   removedUnwanted?: RemovedUnwantedItem[];
   passesUsed?: number;
+  modeUsed?: 'gemini' | 'local-fallback';
+  modelUsed?: string;
   toneAlignment: string;
   alternativeOpenings: string[];
   sourceReport: LinguisticReport;

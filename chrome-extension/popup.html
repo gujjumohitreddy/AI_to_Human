@@ -5,25 +5,72 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>VerbaHuman Extension</title>
     <style>
+      * { box-sizing: border-box; }
       body {
-        width: 360px;
+        width: 400px;
         margin: 0;
-        padding: 16px;
+        padding: 14px;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         background: #f8fafc;
         color: #0f172a;
       }
-      h1 {
-        margin: 0 0 4px;
-        font-size: 16px;
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 10px;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .brand h1 {
+        margin: 0;
+        font-size: 15px;
         font-weight: 700;
+        letter-spacing: -0.01em;
       }
-      p {
-        margin: 0 0 12px;
-        font-size: 12px;
-        color: #475569;
-        line-height: 1.45;
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 8px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 600;
+        background: #e2e8f0;
+        color: #334155;
       }
+      .pill.ok { background: #dcfce7; color: #166534; }
+      .pill.warn { background: #fef3c7; color: #92400e; }
+      .pill.err { background: #fee2e2; color: #991b1b; }
+      .dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: currentColor;
+      }
+      .icon-btn {
+        border: 1px solid #cbd5e1;
+        background: #ffffff;
+        color: #334155;
+        border-radius: 6px;
+        padding: 4px 8px;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .icon-btn:hover { background: #f1f5f9; }
+      .panel {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        padding: 10px;
+        margin-bottom: 10px;
+      }
+      .hidden { display: none; }
       label {
         display: block;
         font-size: 11px;
@@ -31,72 +78,184 @@
         color: #475569;
         margin-bottom: 4px;
       }
-      input, textarea {
+      input, select, textarea {
         width: 100%;
-        box-sizing: border-box;
         border: 1px solid #cbd5e1;
-        border-radius: 8px;
-        padding: 8px 10px;
-        font-size: 13px;
+        border-radius: 7px;
+        padding: 7px 9px;
+        font-size: 12.5px;
         background: #ffffff;
         color: #0f172a;
-        margin-bottom: 10px;
+        font-family: inherit;
+      }
+      input:focus, select:focus, textarea:focus {
+        outline: none;
+        border-color: #1d4ed8;
       }
       textarea {
-        min-height: 110px;
+        min-height: 92px;
         resize: vertical;
-        line-height: 1.5;
+        line-height: 1.48;
+      }
+      .grid-3 {
+        display: grid;
+        grid-template-columns: 1fr 1fr 1fr;
+        gap: 6px;
+        margin-bottom: 8px;
       }
       .row {
         display: flex;
-        gap: 8px;
+        gap: 6px;
+        margin-top: 8px;
       }
-      button {
+      .btn {
         flex: 1;
-        padding: 9px 12px;
-        border-radius: 8px;
-        font-size: 13px;
+        padding: 8px 10px;
+        border-radius: 7px;
+        font-size: 12px;
         font-weight: 600;
         cursor: pointer;
         border: 1px solid transparent;
+        text-align: center;
       }
-      .primary {
-        background: #1d4ed8;
-        color: #ffffff;
+      .btn:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
       }
+      .primary { background: #1d4ed8; color: #ffffff; }
+      .primary:hover:not(:disabled) { background: #1e40af; }
+      .dark { background: #0f172a; color: #ffffff; }
+      .dark:hover:not(:disabled) { background: #1e293b; }
       .secondary {
         background: #ffffff;
         color: #334155;
         border-color: #cbd5e1;
       }
+      .secondary:hover:not(:disabled) { background: #f1f5f9; }
+      .preset-row {
+        display: flex;
+        gap: 6px;
+        margin-bottom: 8px;
+      }
+      .preset-btn {
+        flex: 1;
+        padding: 5px 8px;
+        font-size: 11px;
+        font-weight: 600;
+        border-radius: 6px;
+        border: 1px solid #cbd5e1;
+        background: #f8fafc;
+        color: #334155;
+        cursor: pointer;
+      }
+      .preset-btn:hover { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
+      .metrics {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 11px;
+        color: #475569;
+        margin-bottom: 6px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
       #status {
         margin-top: 8px;
-        font-size: 11px;
-        color: #15803d;
+        font-size: 11.5px;
+        color: #334155;
+        line-height: 1.4;
         min-height: 16px;
       }
+      #status.err { color: #b91c1c; }
+      #status.ok { color: #15803d; }
     </style>
   </head>
   <body>
-    <h1>VerbaHuman</h1>
-    <p>Grab highlighted text from the active tab or paste your AI draft below to open it directly in VerbaHuman.</p>
+    <div class="header">
+      <div class="brand">
+        <h1>VerbaHuman</h1>
+        <span id="healthPill" class="pill ok"><span class="dot"></span>Free Ready</span>
+      </div>
+      <button id="toggleSetupBtn" type="button" class="icon-btn">Server / URL</button>
+    </div>
 
-    <label for="appUrl">VerbaHuman Web App URL</label>
-    <input
-      id="appUrl"
-      type="url"
-      placeholder="https://your-verbahuman-url.run.app"
-    />
+    <div id="setupPanel" class="panel hidden">
+      <div class="preset-row">
+        <button id="useWebBtn" type="button" class="preset-btn">Web URL (GitHub)</button>
+        <button id="useLocalBtn" type="button" class="preset-btn">Localhost (:3000)</button>
+      </div>
+      <label for="appUrl">VerbaHuman Web App URL</label>
+      <input
+        id="appUrl"
+        type="url"
+        placeholder="https://gujjumohitreddy.github.io/AI_to_Human"
+        style="margin-bottom: 8px;"
+      />
+      <label for="apiKeyInput">Optional Gemini API Key (not needed for Free Mode)</label>
+      <input
+        id="apiKeyInput"
+        type="password"
+        placeholder="Optional — works free without any key"
+      />
+    </div>
 
-    <label for="draftText">Text to humanize</label>
+    <div class="grid-3">
+      <div>
+        <label for="toneSelect">Mode</label>
+        <select id="toneSelect">
+          <option value="natural">Natural</option>
+          <option value="warm-empathetic">Empathetic</option>
+          <option value="concise">Concise</option>
+          <option value="fluency">Fluency</option>
+          <option value="diplomatic">Formal</option>
+          <option value="academic-authentic">Academic</option>
+        </select>
+      </div>
+      <div>
+        <label for="intensitySelect">Strength</label>
+        <select id="intensitySelect">
+          <option value="deep" selected>Deep (2-3 pass)</option>
+          <option value="balanced">Balanced</option>
+          <option value="light">Light</option>
+        </select>
+      </div>
+      <div>
+        <label for="langSelect">Language</label>
+        <select id="langSelect">
+          <option value="English">English</option>
+          <option value="Spanish">Spanish</option>
+          <option value="French">French</option>
+          <option value="German">German</option>
+          <option value="Hindi">Hindi</option>
+          <option value="Japanese">Japanese</option>
+          <option value="Portuguese">Portuguese</option>
+          <option value="Arabic">Arabic</option>
+        </select>
+      </div>
+    </div>
+
+    <label for="draftText">AI Text (highlight on page &amp; click Grab, or paste)</label>
     <textarea id="draftText" placeholder="Paste AI text or click Grab Selection..."></textarea>
 
     <div class="row">
       <button id="grabBtn" type="button" class="secondary">Grab Selection</button>
-      <button id="openBtn" type="button" class="primary">Open &amp; Humanize</button>
+      <button id="humanizeBtn" type="button" class="primary">Humanize Free</button>
+    </div>
+
+    <div id="outputPanel" class="panel hidden" style="margin-top: 10px; margin-bottom: 0;">
+      <div class="metrics">
+        <span id="metricsLeft">100% original</span>
+        <span id="metricsRight">AI Risk: Low</span>
+      </div>
+      <textarea id="outputText" placeholder="Humanized text appears here..."></textarea>
+      <div class="row">
+        <button id="copyBtn" type="button" class="dark">Copy</button>
+        <button id="replaceBtn" type="button" class="secondary">Replace on Page</button>
+        <button id="openBtn" type="button" class="secondary">Full Studio</button>
+      </div>
     </div>
 
     <div id="status"></div>
+    <script src="free-humanizer.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

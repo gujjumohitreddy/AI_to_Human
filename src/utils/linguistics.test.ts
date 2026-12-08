@@ -4,6 +4,7 @@ import {
   analyzeSentenceRisks,
   analyzeTextProfile,
   applyDeterministicDeAiCleanup,
+  buildFreeHumanizeResult,
   computeBurstiness,
   computeLexicalDiversity,
   computeNgramOverlap,
@@ -11,7 +12,11 @@ import {
   detectAiCliches,
   filterHistoryEntries,
   formatSessionMarkdown,
+  generateFreeChatTurn,
+  generateFreeSentenceAlternatives,
+  localDeterministicHumanize,
   normalizeHumanPunctuation,
+  rehumanizeFlaggedFree,
   splitSentences,
   stripAiArtifacts,
   tokenizeWords,
@@ -184,4 +189,45 @@ test('filterHistoryEntries and formatSessionMarkdown handle search, language fil
   assert.ok(md.includes('# VerbaHuman Export'));
   assert.ok(md.includes('Lo siento mucho por el retraso.'));
   assert.ok(md.includes('Client follow-up in Madrid'));
+});
+
+test('analyzeTextProfile flags participial tails and uncontracted stiffness, and localDeterministicHumanize cleans them', () => {
+  const stiffAi =
+    "In today's fast-paced world, teams do not share updates clearly, making it harder to ship. Moreover, it is important to note that we cannot ignore feedback, ensuring better trust.";
+  const report = analyzeTextProfile(stiffAi);
+  assert.ok((report.participialTailCount ?? 0) >= 2);
+  assert.ok((report.aiLikelihoodScore ?? 0) >= 55);
+  assert.equal(report.aiRiskLevel, 'high');
+
+  const cleaned = localDeterministicHumanize(stiffAi, { useContractions: true });
+  assert.ok(!cleaned.humanizedText.toLowerCase().includes("fast-paced world"));
+  assert.ok(!cleaned.humanizedText.toLowerCase().includes("moreover"));
+  assert.ok(cleaned.humanizedText.includes("don't") || cleaned.humanizedText.includes("can't"));
+  assert.ok(cleaned.removedItems.length >= 2);
+});
+
+test('zero-key free engine supports Studio, Pinpoint alternatives, Originality, and Chat without API keys', () => {
+  const aiText =
+    "In today's fast-paced world, it is important to note that teams utilize digital tools, making collaboration easier. Moreover, we cannot ignore trust.";
+  const studio = buildFreeHumanizeResult({ text: aiText, tone: 'natural', intensity: 'deep' });
+  assert.equal(studio.modeUsed, 'local-fallback');
+  assert.ok(studio.humanizedText.length > 10);
+  assert.equal(studio.outputReport.clicheTotalCount, 0);
+
+  const alts = generateFreeSentenceAlternatives(
+    'Moreover, it is essential to utilize clear communication, ensuring better alignment.'
+  );
+  assert.ok(alts.length >= 2);
+
+  const refined = rehumanizeFlaggedFree(aiText, aiText);
+  assert.ok(refined.refinedText.length > 10);
+
+  const chat = generateFreeChatTurn({
+    lastUserMessage: 'In conclusion, we deeply apologize for any inconvenience.',
+    mode: 'reply-coach',
+    targetLanguage: 'English',
+    tone: 'warm-empathetic',
+  });
+  assert.equal(chat.role, 'assistant');
+  assert.ok(chat.content.toLowerCase().includes('sorry'));
 });

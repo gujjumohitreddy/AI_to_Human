@@ -50,6 +50,17 @@ const AI_CLICHE_PATTERNS: ClichePattern[] = [
   { phrase: 'cabe destacar', regex: /\bcabe\s+destacar\b/gi, reason: 'Formulaic Spanish AI filler' },
   { phrase: 'en el mundo actual', regex: /\ben\s+el\s+mundo\s+actual\b/gi, reason: 'Generic Spanish AI opening' },
   { phrase: 'il est important de noter', regex: /\bil\s+est\s+important\s+de\s+noter\b/gi, reason: 'Formulaic French AI filler' },
+  { phrase: 'ever-evolving / rapidly changing', regex: /\b(?:ever-evolving|rapidly\s+(?:evolving|changing))\b/gi, reason: 'Generic AI backdrop adjective' },
+  { phrase: 'landscape / ecosystem', regex: /\b(?:digital|modern|evolving|competitive)\s+(?:landscape|ecosystem)\b/gi, reason: 'Abstract LLM framing noun' },
+  { phrase: 'holistic / multifaceted', regex: /\b(?:holistic|multifaceted|nuanced)\b/gi, reason: 'High-frequency AI descriptor' },
+  { phrase: 'facilitate / empower', regex: /\b(?:facilitat(?:e|es|ing|ed)|empower(?:s|ing|ed)?)\b/gi, reason: 'Corporate LLM verb' },
+  { phrase: 'notably / specifically', regex: /(?:^|[.!?]\s+)(?:notably|specifically|interestingly|importantly)\s*,/gi, reason: 'Mechanical AI transition opener' },
+  { phrase: 'in addition / as a result', regex: /(?:^|[.!?]\s+)(?:in\s+addition|as\s+a\s+result|that\s+being\s+said|with\s+that\s+in\s+mind|on\s+the\s+other\s+hand)\s*,/gi, reason: 'Formulaic AI paragraph connector' },
+  { phrase: 'in essence / at its core', regex: /\b(?:in\s+essence|at\s+its\s+core)\b/gi, reason: 'LLM summary cliché' },
+  { phrase: 'pave the way / bridge the gap', regex: /\b(?:pav(?:e|ing|es)\s+the\s+way|bridg(?:e|ing|es)\s+the\s+gap|shed(?:ding)?\s+light\s+on)\b/gi, reason: 'Overused LLM idiom' },
+  { phrase: 'myriad / plethora of', regex: /\b(?:a\s+)?(?:myriad|plethora)\s+of\b/gi, reason: 'Elevated synthetic quantifier' },
+  { phrase: 'tailored to / designed to', regex: /\b(?:tailored\s+to|specifically\s+designed\s+to)\b/gi, reason: 'Templated AI explanation phrase' },
+  { phrase: 'plays a significant role', regex: /\bplays?\s+a\s+(?:significant|key|major|central)\s+role\b/gi, reason: 'Formulaic academic AI phrase' },
 ];
 
 /**
@@ -186,6 +197,15 @@ export function applyDeterministicDeAiCleanup(text: string): string {
   return out.replace(/[ \t]{2,}/g, ' ').trim();
 }
 
+const PARTICIPIAL_TAIL_REGEX =
+  /,\s+(?:making|ensuring|allowing|highlighting|underscoring|leading\s+to|creating|fostering|enabling|demonstrating|reflecting)\b/gi;
+
+const UNCONTRACTED_PAIR_REGEX =
+  /\b(?:do\s+not|does\s+not|did\s+not|is\s+not|are\s+not|was\s+not|were\s+not|cannot|will\s+not|would\s+not|could\s+not|should\s+not|it\s+is|we\s+are|you\s+are|they\s+are|that\s+is)\b/gi;
+
+const CONTRACTION_REGEX =
+  /\b(?:don't|doesn't|didn't|isn't|aren't|wasn't|weren't|can't|won't|wouldn't|couldn't|shouldn't|it's|we're|you're|they're|that's|i'm|i've|i'll|we've|we'll)\b/gi;
+
 /**
  * Pinpoints AI-detector risk per individual sentence so users can see
  * exactly which sentences carry LLM tells and swap them one by one.
@@ -214,11 +234,21 @@ export function analyzeSentenceRisks(
     }
 
     if (
-      /^(?:Moreover|Furthermore|Additionally|However|Therefore|Consequently|Ultimately|In conclusion|Overall|In summary)\b/i.test(
+      /^(?:Moreover|Furthermore|Additionally|However|Therefore|Consequently|Ultimately|In conclusion|Overall|In summary|In addition|As a result|That being said|On the other hand|Notably|Specifically)\b/i.test(
         sentence
       )
     ) {
       reasons.push('Formulaic AI transition opener');
+    }
+
+    if (PARTICIPIAL_TAIL_REGEX.test(sentence)) {
+      PARTICIPIAL_TAIL_REGEX.lastIndex = 0;
+      reasons.push('Trailing participial clause (", making/ensuring...")');
+    }
+    PARTICIPIAL_TAIL_REGEX.lastIndex = 0;
+
+    if (/\b(?:not\s+just|not\s+merely|not\s+only)\b[^.!?]{2,50}\b(?:but\s+also|it's|they're)\b/i.test(sentence)) {
+      reasons.push('Symmetrical AI contrast template');
     }
 
     if (
@@ -476,13 +506,43 @@ export function analyzeTextProfile(text: string, referenceSource?: string): Ling
       `${emDashCount} em-dash or semicolon ${emDashCount === 1 ? 'break' : 'breaks'} (strong AI tell)`
     );
   }
-  if (sentenceCount >= 3 && sentenceSpread < 7) {
+  if (sentenceCount >= 3 && (sentenceSpread < 7 || burstinessScore < 50)) {
     structuralTells.push('Uniform sentence lengths (low burstiness)');
   }
   if (clicheTotalCount > 0) {
     structuralTells.push(
       `${clicheTotalCount} high-frequency LLM ${clicheTotalCount === 1 ? 'phrase' : 'phrases'}`
     );
+  }
+
+  const participialMatches = text.match(PARTICIPIAL_TAIL_REGEX) || [];
+  const participialTailCount = participialMatches.length;
+  if (participialTailCount >= 2 || (sentenceCount <= 4 && participialTailCount >= 1)) {
+    structuralTells.push(
+      `${participialTailCount} trailing participial ${participialTailCount === 1 ? 'clause' : 'clauses'} (", making/ensuring...")`
+    );
+  }
+
+  const contractionMatches = text.match(CONTRACTION_REGEX) || [];
+  const contractionCount = contractionMatches.length;
+  const uncontractedMatches = text.match(UNCONTRACTED_PAIR_REGEX) || [];
+  if (wordCount >= 35 && uncontractedMatches.length >= 3 && contractionCount === 0) {
+    structuralTells.push('Zero contractions across formal verb pairs (stiff AI register)');
+  }
+
+  const sentences = splitSentences(text);
+  const openers = sentences
+    .map((s) => tokenizeWords(s)[0] ?? '')
+    .filter(Boolean);
+  if (openers.length >= 4) {
+    const openerCounts = new Map<string, number>();
+    for (const op of openers) {
+      openerCounts.set(op, (openerCounts.get(op) ?? 0) + 1);
+    }
+    const maxOpener = Math.max(...openerCounts.values());
+    if (maxOpener >= 3 && maxOpener / openers.length >= 0.45) {
+      structuralTells.push('Repetitive sentence openers');
+    }
   }
 
   let overlapPercent = 0;
@@ -505,6 +565,27 @@ export function analyzeTextProfile(text: string, referenceSource?: string): Ling
 
   const humanCadenceScore = Math.max(0, Math.min(100, rawCadence));
 
+  // Calibrated AI-detector risk estimate (0-100%, higher = more likely to trigger QuillBot/Grammarly)
+  let rawAiRisk = 8;
+  rawAiRisk += Math.min(36, clicheTotalCount * 14);
+  rawAiRisk += Math.min(16, emDashCount * 8);
+  rawAiRisk += Math.min(18, participialTailCount * 9);
+  if (sentenceCount >= 3 && burstinessScore < 60) {
+    rawAiRisk += Math.round((60 - burstinessScore) * 0.45);
+  }
+  if (wordCount >= 35 && uncontractedMatches.length >= 3 && contractionCount === 0) {
+    rawAiRisk += 14;
+  }
+  if (structuralTells.some((t) => t.includes('Repetitive'))) {
+    rawAiRisk += 10;
+  }
+  if (overlapPercent > 20) {
+    rawAiRisk += Math.min(20, Math.round((overlapPercent - 20) * 0.4));
+  }
+  const aiLikelihoodScore = wordCount === 0 ? 0 : Math.max(4, Math.min(99, rawAiRisk));
+  const aiRiskLevel: 'low' | 'moderate' | 'high' =
+    aiLikelihoodScore >= 55 ? 'high' : aiLikelihoodScore >= 28 ? 'moderate' : 'low';
+
   return {
     wordCount,
     charCount,
@@ -523,6 +604,10 @@ export function analyzeTextProfile(text: string, referenceSource?: string): Ling
     overlapPercent,
     sharedPhrases,
     humanCadenceScore,
+    aiLikelihoodScore,
+    aiRiskLevel,
+    contractionCount,
+    participialTailCount,
   };
 }
 
@@ -654,4 +739,409 @@ export function formatSessionMarkdown(entry: HumanizeResult): string {
   ]
     .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
     .join('\n');
+}
+
+const OFFLINE_PHRASE_REWRITES: Array<{ pattern: RegExp; replacement: string; alt?: string; reason: string }> = [
+  { pattern: /\bin today['’]s fast-paced (?:world|landscape|environment),?\s*/gi, replacement: '', alt: 'Right now, ', reason: 'Removed generic AI opener' },
+  { pattern: /\bit(?:\s+is|'s) (?:important|crucial|worth|essential) (?:to note|noting) that\s+/gi, replacement: '', alt: 'Keep in mind that ', reason: 'Removed filler preamble' },
+  { pattern: /\b(?:deeply|sincerely) apologize for any inconvenience(?: caused)?\b/gi, replacement: 'are really sorry for the trouble', alt: 'are really sorry for the mix-up', reason: 'Softened robotic apology' },
+  { pattern: /\bplease do not hesitate to\b/gi, replacement: 'just', alt: 'feel free to', reason: 'Replaced stiff sign-off' },
+  { pattern: /\b(?:moreover|furthermore|additionally),?\s+/gi, replacement: 'Also, ', alt: 'On top of that, ', reason: 'Swapped formal LLM transition' },
+  { pattern: /\b(?:consequently|therefore),?\s+/gi, replacement: 'So ', alt: 'Because of that, ', reason: 'Swapped formal transition' },
+  { pattern: /\b(?:however|nevertheless|nonetheless),?\s+/gi, replacement: 'Still, ', alt: 'Even so, ', reason: 'Swapped formal transition' },
+  { pattern: /\b(?:in addition|as a result|that being said|with that in mind),?\s+/gi, replacement: 'Also, ', alt: 'Even with that, ', reason: 'Swapped AI paragraph connector' },
+  { pattern: /\b(?:notably|specifically|interestingly|importantly),?\s+/gi, replacement: '', alt: 'In particular, ', reason: 'Removed mechanical AI opener' },
+  { pattern: /\bin conclusion,?\s*/gi, replacement: '', alt: 'To wrap up, ', reason: 'Removed essay conclusion tag' },
+  { pattern: /\bultimately,?\s*/gi, replacement: '', alt: 'In the end, ', reason: 'Removed AI wrap-up marker' },
+  { pattern: /\bin essence,?\s*|\bat its core,?\s*/gi, replacement: 'basically, ', alt: 'at heart, ', reason: 'Replaced AI summary cliché' },
+  { pattern: /\bdelv(?:e|es|ing|ed) into\b/gi, replacement: 'look closely at', alt: 'dig into', reason: 'Replaced AI cliché' },
+  { pattern: /\bnavigat(?:e|ing) the complexit(?:y|ies) of\b/gi, replacement: 'handle', alt: 'work through', reason: 'Simplified corporate boilerplate' },
+  { pattern: /\bfoster(?:ing|s)? a sense of\b/gi, replacement: 'build', alt: 'create real', reason: 'Simplified abstract filler' },
+  { pattern: /\bunderscor(?:e|es|ing) the importance of\b/gi, replacement: 'show why', alt: 'point out why', reason: 'Simplified academic filler' },
+  { pattern: /\bplays? a (?:pivotal|crucial|vital|significant|key|major|central) role in\b/gi, replacement: 'matters a lot for', alt: 'shapes', reason: 'Replaced formulaic AI phrase' },
+  { pattern: /\bserv(?:e|es|ing) as a testament to\b/gi, replacement: 'shows', alt: 'proves', reason: 'Replaced elevated cliché' },
+  { pattern: /\bunlock(?:ing)? the (?:power|potential) of\b/gi, replacement: 'get more out of', alt: 'tap into', reason: 'Replaced promotional cliché' },
+  { pattern: /\bpav(?:e|ing|es) the way for\b/gi, replacement: 'make room for', alt: 'open the door for', reason: 'Replaced overused AI idiom' },
+  { pattern: /\bbridg(?:e|ing|es) the gap between\b/gi, replacement: 'connect', alt: 'link', reason: 'Replaced overused AI idiom' },
+  { pattern: /\bshed(?:ding)? light on\b/gi, replacement: 'explain', alt: 'clear up', reason: 'Replaced overused AI idiom' },
+  { pattern: /\bseamless(?:ly)?\b/gi, replacement: 'smooth', alt: 'easily', reason: 'Replaced overused AI adjective' },
+  { pattern: /\bcomprehensive\b/gi, replacement: 'thorough', alt: 'full', reason: 'Replaced AI adjective' },
+  { pattern: /\brobust\b/gi, replacement: 'solid', alt: 'dependable', reason: 'Replaced AI adjective' },
+  { pattern: /\bholistic\b/gi, replacement: 'well-rounded', alt: 'complete', reason: 'Replaced AI buzzword' },
+  { pattern: /\bmultifaceted\b/gi, replacement: 'layered', alt: 'complex', reason: 'Replaced AI buzzword' },
+  { pattern: /\b(?:ever-evolving|rapidly (?:evolving|changing))\b/gi, replacement: 'fast-changing', alt: 'shifting', reason: 'Replaced generic AI backdrop' },
+  { pattern: /\b(?:digital|modern|competitive) (?:landscape|ecosystem)\b/gi, replacement: 'space', alt: 'world', reason: 'Replaced abstract LLM framing' },
+  { pattern: /\b(?:a )?(?:myriad|plethora) of\b/gi, replacement: 'plenty of', alt: 'lots of', reason: 'Replaced synthetic quantifier' },
+  { pattern: /\btailored to\b/gi, replacement: 'built for', alt: 'made for', reason: 'Replaced templated phrase' },
+  { pattern: /\bleverag(?:e|es|ing|ed)\b/gi, replacement: 'use', alt: 'rely on', reason: 'Replaced corporate buzzword' },
+  { pattern: /\bstreamlin(?:e|es|ing|ed)\b/gi, replacement: 'simplify', alt: 'speed up', reason: 'Replaced corporate buzzword' },
+  { pattern: /\bfacilitat(?:e|es|ing|ed)\b/gi, replacement: 'help', alt: 'support', reason: 'Replaced stiff verb' },
+  { pattern: /\bempower(?:s|ing|ed)?\b/gi, replacement: 'help', alt: 'give people room to', reason: 'Replaced corporate verb' },
+  { pattern: /\breach out to\b/gi, replacement: 'contact', alt: 'message', reason: 'Replaced assistant cliché' },
+  { pattern: /\brest assured,?\s*/gi, replacement: '', alt: 'You can count on this: ', reason: 'Removed scripted reassurance' },
+  { pattern: /\bmoving forward,?\s*/gi, replacement: 'from here on, ', alt: 'next, ', reason: 'Replaced corporate boilerplate' },
+  { pattern: /\bwhen it comes to\b/gi, replacement: 'for', alt: 'with', reason: 'Trimmed filler transition' },
+  { pattern: /\bgame[- ]changer\b/gi, replacement: 'big shift', alt: 'major help', reason: 'Replaced marketing cliché' },
+  { pattern: /\b(?:rich )?tapestry\b/gi, replacement: 'mix', alt: 'blend', reason: 'Replaced metaphorical cliché' },
+];
+
+const CONTRACTION_REWRITES: Array<[RegExp, string]> = [
+  [/\bdo not\b/gi, "don't"],
+  [/\bdoes not\b/gi, "doesn't"],
+  [/\bdid not\b/gi, "didn't"],
+  [/\bcannot\b/gi, "can't"],
+  [/\bwill not\b/gi, "won't"],
+  [/\bwould not\b/gi, "wouldn't"],
+  [/\bcould not\b/gi, "couldn't"],
+  [/\bshould not\b/gi, "shouldn't"],
+  [/\bis not\b/gi, "isn't"],
+  [/\bare not\b/gi, "aren't"],
+  [/\bit is\b/gi, "it's"],
+  [/\bwe are\b/gi, "we're"],
+  [/\byou are\b/gi, "you're"],
+  [/\bthey are\b/gi, "they're"],
+  [/\bthat is\b/gi, "that's"],
+  [/\bwe have\b/gi, "we've"],
+  [/\byou will\b/gi, "you'll"],
+  [/\bwe will\b/gi, "we'll"],
+];
+
+function matchCase(source: string, replacement: string): string {
+  if (!replacement) return '';
+  if (source[0] && source[0] === source[0].toUpperCase() && source[0] !== source[0].toLowerCase()) {
+    return replacement[0].toUpperCase() + replacement.slice(1);
+  }
+  return replacement;
+}
+
+function breakParticipialAndTemplatePatterns(text: string): string {
+  return text
+    .replace(/\bIt (?:is|'s) (?:essential|important|crucial|vital|necessary) to\b/gi, 'We need to')
+    .replace(/\bThere is a need to\b/gi, 'We should')
+    .replace(/\bis capable of ([a-z]+ing)\b/gi, (_m, verb: string) => `can ${verb.replace(/ing$/, '')}`)
+    .replace(/\bhas the ability to\b/gi, 'can')
+    .replace(/,\s+making it\b/gi, '. That makes it')
+    .replace(/,\s+ensuring (?:that )?\b/gi, ' so ')
+    .replace(/,\s+allowing ([a-z0-9\s]{2,24}) to\b/gi, (_m, who: string) => ` so ${who.trim()} can`)
+    .replace(/,\s+highlighting\b/gi, '. That shows')
+    .replace(/,\s+underscoring\b/gi, '. That points to')
+    .replace(/,\s+leading to\b/gi, ', which leads to')
+    .replace(/\bnot only ([^.!?,]{3,55}) but also\b/gi, '$1 as well as');
+}
+
+function diversifySentenceBurstiness(text: string): string {
+  const sentences = splitSentences(text);
+  if (sentences.length < 2) return text;
+
+  const adjusted: string[] = [];
+  for (let i = 0; i < sentences.length; i++) {
+    let s = sentences[i];
+    const words = tokenizeWords(s).length;
+
+    // Split overly long uniform multi-clause sentences at ", and " or ", while "
+    if (words >= 20 && /,\s+(?:and|while)\s+/i.test(s)) {
+      const splitIdx = s.search(/,\s+(?:and|while)\s+/i);
+      if (splitIdx > 24 && splitIdx < s.length - 18) {
+        const first = `${s.slice(0, splitIdx).trim()}.`;
+        const rest = s
+          .slice(splitIdx)
+          .replace(/^,\s+(?:and|while)\s+/i, '')
+          .trim();
+        if (rest.length > 0) {
+          adjusted.push(first);
+          adjusted.push(rest[0].toUpperCase() + rest.slice(1));
+          continue;
+        }
+      }
+    }
+
+    // Merge two consecutive mid-length uniform sentences occasionally to create natural spread
+    const prev = adjusted[adjusted.length - 1];
+    if (
+      prev &&
+      i % 2 === 1 &&
+      Math.abs(words - tokenizeWords(prev).length) <= 2 &&
+      words >= 7 &&
+      words <= 13 &&
+      prev.endsWith('.') &&
+      !/[?!]$/.test(prev)
+    ) {
+      adjusted[adjusted.length - 1] = `${prev.slice(0, -1)}, and ${s[0].toLowerCase()}${s.slice(1)}`;
+      continue;
+    }
+
+    adjusted.push(s);
+  }
+
+  return adjusted.join(' ');
+}
+
+/**
+ * Deterministic offline / zero-API-key humanizer engine.
+ * Strips AI clichés, formal transitions, participial tails, em-dashes, and uniform cadence locally.
+ */
+export function localDeterministicHumanize(
+  rawText: string,
+  options?: {
+    useContractions?: boolean;
+    stripAiCliches?: boolean;
+    stripFormatting?: boolean;
+    deepRestructure?: boolean;
+    useAlternatePhrasing?: boolean;
+    conciseMode?: boolean;
+  }
+): {
+  humanizedText: string;
+  removedItems: Array<{ original: string; replacement: string; reason: string }>;
+} {
+  const stripFormatting = options?.stripFormatting ?? true;
+  const stripAiCliches = options?.stripAiCliches ?? true;
+  const useContractions = options?.useContractions ?? true;
+  const deepRestructure = options?.deepRestructure ?? true;
+  const useAlt = options?.useAlternatePhrasing ?? false;
+
+  const artifactPass = stripFormatting
+    ? stripAiArtifacts(rawText)
+    : { cleanedText: rawText.trim(), removedCount: 0, notes: [] as string[] };
+
+  let text = applyDeterministicDeAiCleanup(artifactPass.cleanedText);
+  const removedItems: Array<{ original: string; replacement: string; reason: string }> =
+    artifactPass.notes.map((note) => ({
+      original: note,
+      replacement: '(removed)',
+      reason: 'Copy-paste artifact',
+    }));
+
+  if (stripAiCliches) {
+    for (const rule of OFFLINE_PHRASE_REWRITES) {
+      const chosen = useAlt && rule.alt !== undefined ? rule.alt : rule.replacement;
+      text = text.replace(rule.pattern, (matched) => {
+        if (removedItems.length < 8) {
+          removedItems.push({
+            original: matched.trim(),
+            replacement: chosen.trim() || '(removed)',
+            reason: rule.reason,
+          });
+        }
+        return matchCase(matched.trimStart(), chosen);
+      });
+    }
+  }
+
+  if (deepRestructure) {
+    text = breakParticipialAndTemplatePatterns(text);
+  }
+
+  if (useContractions) {
+    for (const [pattern, replacement] of CONTRACTION_REWRITES) {
+      text = text.replace(pattern, (matched) => matchCase(matched, replacement));
+    }
+  }
+
+  if (options?.conciseMode) {
+    text = text
+      .replace(/\b(?:really|very|quite|basically|actually|literally)\s+/gi, '')
+      .replace(/\bin order to\b/gi, 'to');
+  }
+
+  text = text
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\s+([,.;!?])/g, '$1')
+    .replace(/([.!?])\s*,+/g, '$1')
+    .replace(/(^|[.!?]\s+)([a-z])/g, (_m, prefix: string, ch: string) => `${prefix}${ch.toUpperCase()}`)
+    .trim();
+
+  if (deepRestructure) {
+    text = diversifySentenceBurstiness(text);
+  }
+
+  return {
+    humanizedText: text,
+    removedItems: removedItems.slice(0, 8),
+  };
+}
+
+/**
+ * Generates a full HumanizeResult locally using the built-in zero-key engine.
+ */
+export function buildFreeHumanizeResult(params: {
+  text: string;
+  sourceLanguage?: string;
+  targetLanguage?: string;
+  tone?: string;
+  intensity?: 'light' | 'balanced' | 'deep';
+  contextBrief?: string;
+  stripAiCliches?: boolean;
+  stripFormatting?: boolean;
+  rephraseVariation?: boolean;
+}): HumanizeResult {
+  const tone = (params.tone || 'natural') as HumanizeResult['tone'];
+  const intensity = params.intensity || 'deep';
+  const casualTone = tone !== 'diplomatic' && tone !== 'academic-authentic';
+  const localRes = localDeterministicHumanize(params.text, {
+    useContractions: casualTone,
+    stripAiCliches: params.stripAiCliches ?? true,
+    stripFormatting: params.stripFormatting ?? true,
+    deepRestructure: intensity !== 'light',
+    useAlternatePhrasing: params.rephraseVariation ?? false,
+    conciseMode: tone === 'concise',
+  });
+
+  const sentences = splitSentences(localRes.humanizedText);
+  const firstSentence = sentences[0] || localRes.humanizedText;
+  const altOpenings: string[] = [];
+  if (firstSentence) {
+    const plainOpener = firstSentence.replace(/^(?:Look|Honestly|Quick note|In short),\s*/i, '');
+    altOpenings.push(
+      tone === 'diplomatic' || tone === 'academic-authentic'
+        ? `To put this plainly, ${plainOpener[0]?.toLowerCase() ?? ''}${plainOpener.slice(1)}`
+        : `Honestly, ${plainOpener[0]?.toLowerCase() ?? ''}${plainOpener.slice(1)}`
+    );
+    if (sentences.length > 1) {
+      altOpenings.push(sentences[1]);
+    }
+  }
+
+  return {
+    id: `vh_free_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    timestamp: new Date().toISOString(),
+    sourceText: params.text,
+    humanizedText: localRes.humanizedText,
+    sourceLanguage: params.sourceLanguage || 'Auto-detect',
+    detectedLanguage: params.sourceLanguage && params.sourceLanguage !== 'Auto-detect' ? params.sourceLanguage : 'English',
+    targetLanguage: params.targetLanguage || 'English',
+    tone,
+    intensity,
+    contextBrief: params.contextBrief || '',
+    passesUsed: intensity === 'deep' ? 2 : 1,
+    modeUsed: 'local-fallback',
+    modelUsed: 'verbahuman-free-engine',
+    removedUnwanted: localRes.removedItems,
+    culturalNotes: [
+      'Processed with the built-in zero-key Humanizer Engine (zero API keys, zero usage limits).',
+      'Stripped LLM transitions, participial clauses, and uniform sentence pacing.',
+    ],
+    toneAlignment: `${tone.replace('-', ' ')} · zero-key free engine`,
+    alternativeOpenings: altOpenings.slice(0, 2),
+    sourceReport: analyzeTextProfile(params.text),
+    outputReport: analyzeTextProfile(localRes.humanizedText, params.text),
+  };
+}
+
+/**
+ * Generates 3 free sentence alternatives locally for Pinpoint AI without any API key.
+ */
+export function generateFreeSentenceAlternatives(
+  sentence: string
+): Array<{ style: string; text: string }> {
+  const plain = localDeterministicHumanize(sentence, {
+    useContractions: true,
+    deepRestructure: true,
+    useAlternatePhrasing: false,
+  }).humanizedText;
+
+  const alt = localDeterministicHumanize(sentence, {
+    useContractions: true,
+    deepRestructure: true,
+    useAlternatePhrasing: true,
+  }).humanizedText;
+
+  const concise = localDeterministicHumanize(sentence, {
+    useContractions: true,
+    deepRestructure: true,
+    conciseMode: true,
+  }).humanizedText;
+
+  const candidates = [
+    { style: 'Plain & direct', text: plain },
+    { style: 'Conversational', text: alt !== plain ? alt : `Simply put, ${plain[0]?.toLowerCase() ?? ''}${plain.slice(1)}` },
+    {
+      style: 'Short & punchy',
+      text:
+        concise !== plain
+          ? concise
+          : plain.replace(/,\s+(?:which|and|while)\s+[^.!?]+([.!?]?)$/i, '$1'),
+    },
+  ];
+
+  const seen = new Set<string>();
+  return candidates.filter((item) => {
+    const clean = item.text.trim();
+    if (!clean || seen.has(clean.toLowerCase())) return false;
+    seen.add(clean.toLowerCase());
+    return true;
+  });
+}
+
+/**
+ * Free zero-key local phrase re-humanizer for the Originality Inspector tab.
+ */
+export function rehumanizeFlaggedFree(text: string, referenceSource?: string): {
+  refinedText: string;
+  summary: string;
+  report: LinguisticReport;
+} {
+  const pass1 = localDeterministicHumanize(text, {
+    useContractions: true,
+    deepRestructure: true,
+    useAlternatePhrasing: true,
+    conciseMode: false,
+  });
+
+  // Break any remaining 3-gram overlap by swapping common phrasing anchors
+  let refined = pass1.humanizedText
+    .replace(/\bimportant to note\b/gi, 'worth keeping in mind')
+    .replace(/\bfor any inconvenience\b/gi, 'for the hassle')
+    .replace(/\bcan help you\b/gi, 'lets you')
+    .replace(/\bmake sure that\b/gi, 'check that')
+    .replace(/\bas soon as possible\b/gi, 'right away');
+
+  refined = diversifySentenceBurstiness(refined);
+
+  return {
+    refinedText: refined,
+    summary: 'Rewrote flagged phrases and varied sentence structure using the free built-in engine.',
+    report: analyzeTextProfile(refined, referenceSource || undefined),
+  };
+}
+
+/**
+ * Free zero-key Reply Coach & Conversation assistant fallback.
+ */
+export function generateFreeChatTurn(params: {
+  lastUserMessage: string;
+  mode: 'converse' | 'reply-coach';
+  targetLanguage: string;
+  tone: string;
+}): {
+  id: string;
+  role: 'assistant';
+  content: string;
+  timestamp: string;
+  culturalInsight: string;
+  empathyCue: string;
+  suggestedFollowUps: string[];
+  report: LinguisticReport;
+} {
+  const cleaned = localDeterministicHumanize(params.lastUserMessage, {
+    useContractions: params.tone !== 'diplomatic' && params.tone !== 'academic-authentic',
+    deepRestructure: true,
+    useAlternatePhrasing: true,
+  }).humanizedText;
+
+  const content =
+    params.mode === 'reply-coach'
+      ? `Here is a cleaner, more natural version:\n\n${cleaned}`
+      : `Got it. Here is a natural way to put that:\n\n${cleaned}`;
+
+  return {
+    id: `turn_free_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    role: 'assistant',
+    content,
+    timestamp: new Date().toISOString(),
+    culturalInsight: `Cleaned and softened with the built-in free engine (${params.targetLanguage}). Add an optional Gemini key or local Ollama only if you want live cross-language translation.`,
+    empathyCue: 'Zero-key natural polish',
+    suggestedFollowUps: ['Make it shorter', 'Keep it casual', 'Remove filler words'],
+    report: analyzeTextProfile(cleaned, params.lastUserMessage),
+  };
 }

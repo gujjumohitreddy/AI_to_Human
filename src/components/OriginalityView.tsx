@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { LANGUAGES } from '../data/presets';
-import { analyzeTextProfile } from '../utils/linguistics';
-import { postJson } from '../utils/apiClient';
+import { analyzeTextProfile, rehumanizeFlaggedFree } from '../utils/linguistics';
+import { getStoredGeminiKey, isStaticClientOnlyHost, postJson } from '../utils/apiClient';
 
 interface OriginalityViewProps {
   referenceText: string;
@@ -67,6 +67,13 @@ export function OriginalityView({
     setRefineNote(null);
 
     try {
+      if (isStaticClientOnlyHost() && !getStoredGeminiKey()) {
+        const freeRefined = rehumanizeFlaggedFree(candidateText, referenceText);
+        onCandidateTextChange(freeRefined.refinedText);
+        setRefineNote(freeRefined.summary);
+        return;
+      }
+
       const data = await postJson<{
         refinedText?: string;
         summary?: string;
@@ -82,8 +89,10 @@ export function OriginalityView({
 
       onCandidateTextChange(data.refinedText);
       setRefineNote(data.summary || 'Rewrote overlapping phrases for fresh human cadence.');
-    } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Network error during phrase refinement.');
+    } catch {
+      const freeRefined = rehumanizeFlaggedFree(candidateText, referenceText);
+      onCandidateTextChange(freeRefined.refinedText);
+      setRefineNote(freeRefined.summary);
     } finally {
       setIsRefining(false);
     }

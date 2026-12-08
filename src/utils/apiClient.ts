@@ -2,7 +2,91 @@ export interface ParsedApiOutcome<T> {
   ok: boolean;
   data?: T;
   error?: string;
+  code?: string;
   isHtmlResponse?: boolean;
+}
+
+export interface ServerHealthStatus {
+  ok: boolean;
+  hasServerKey: boolean;
+  hasKey: boolean;
+  model?: string;
+  fallbackModel?: string;
+}
+
+export class ApiClientError extends Error {
+  code?: string;
+  status?: number;
+
+  constructor(message: string, code?: string, status?: number) {
+    super(message);
+    this.name = 'ApiClientError';
+    this.code = code;
+    this.status = status;
+  }
+}
+
+const GEMINI_KEY_STORAGE = 'verbahuman_gemini_api_key_v1';
+const API_BASE_URL_STORAGE = 'verbahuman_api_base_url_v1';
+
+export function getStoredGeminiKey(): string {
+  try {
+    return typeof window !== 'undefined' ? (window.localStorage.getItem(GEMINI_KEY_STORAGE) ?? '').trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+export function setStoredGeminiKey(key: string): void {
+  try {
+    if (typeof window === 'undefined') return;
+    const clean = key.trim();
+    if (clean) {
+      window.localStorage.setItem(GEMINI_KEY_STORAGE, clean);
+    } else {
+      window.localStorage.removeItem(GEMINI_KEY_STORAGE);
+    }
+  } catch {
+    // Ignore storage issues
+  }
+}
+
+export function getStoredApiBaseUrl(): string {
+  try {
+    return typeof window !== 'undefined'
+      ? (window.localStorage.getItem(API_BASE_URL_STORAGE) ?? '').trim().replace(/\/+$/, '')
+      : '';
+  } catch {
+    return '';
+  }
+}
+
+export function setStoredApiBaseUrl(url: string): void {
+  try {
+    if (typeof window === 'undefined') return;
+    const clean = url.trim().replace(/\/+$/, '');
+    if (clean) {
+      window.localStorage.setItem(API_BASE_URL_STORAGE, clean);
+    } else {
+      window.localStorage.removeItem(API_BASE_URL_STORAGE);
+    }
+  } catch {
+    // Ignore storage issues
+  }
+}
+
+export function buildApiUrl(path: string): string {
+  const base = getStoredApiBaseUrl();
+  if (!base) return path;
+  return `${base}${path.startsWith('/') ? path : `/${path}`}`;
+}
+
+export function isStaticClientOnlyHost(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (getStoredApiBaseUrl()) return false;
+  if (!navigator.onLine) return true;
+  const host = window.location.hostname.toLowerCase();
+  return host.endsWith('github.io') || window.location.protocol === 'file:';
 }
 
 export function extractCleanErrorMessage(rawError: unknown, fallback: string): string {
@@ -95,11 +179,12 @@ export function parseApiResponseText<T>(
   }
 
   try {
-    const parsed = JSON.parse(rawText) as T & { error?: unknown; message?: unknown };
+    const parsed = JSON.parse(rawText) as T & { error?: unknown; message?: unknown; code?: string };
     if (!ok) {
       return {
         ok: false,
         error: extractCleanErrorMessage(parsed.error ?? parsed.message, fallbackError),
+        code: typeof parsed.code === 'string' ? parsed.code : undefined,
       };
     }
     return { ok: true, data: parsed };
@@ -119,18 +204,55 @@ function isRunningInIframe(): boolean {
   }
 }
 
+function buildHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    ...extra,
+  };
+  const apiKey = getStoredGeminiKey();
+  if (apiKey) {
+    headers['X-Gemini-Api-Key'] = apiKey;
+  }
+  return headers;
+}
+
+export async function checkServerHealth(): Promise<ServerHealthStatus> {
+  const targetUrl = buildApiUrl('/api/health');
+  const isCustomOrigin = Boolean(getStoredApiBaseUrl());
+  const response = await fetch(targetUrl, {
+    method: 'GET',
+    headers: buildHeaders(),
+    credentials: isCustomOrigin ? 'omit' : 'include',
+    cache: 'no-store',
+  });
+  const rawText = await response.text();
+  const parsed = parseApiResponseText<ServerHealthStatus>(
+    rawText,
+    response.status,
+    response.ok,
+    response.headers.get('content-type'),
+    response.redirected,
+    isRunningInIframe()
+  );
+  if (!parsed.ok || !parsed.data) {
+    throw new ApiClientError(parsed.error ?? 'Server unavailable', parsed.code, response.status);
+  }
+  return parsed.data;
+}
+
 export async function postJson<T>(url: string, payload: unknown): Promise<T> {
   let lastError = 'Network error while contacting the server.';
+  let lastCode: string | undefined;
+  let lastStatus: number | undefined;
   const inIframe = isRunningInIframe();
+  const targetUrl = buildApiUrl(url);
+  const isCustomOrigin = Boolean(getStoredApiBaseUrl());
 
   for (let attempt = 1; attempt <= 2; attempt++) {
-    const response = await fetch(url, {
+    const response = await fetch(targetUrl, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      credentials: 'include',
+      headers: buildHeaders({ 'Content-Type': 'application/json' }),
+      credentials: isCustomOrigin ? 'omit' : 'include',
       cache: 'no-store',
       body: JSON.stringify(payload),
     });
@@ -150,16 +272,18 @@ export async function postJson<T>(url: string, payload: unknown): Promise<T> {
     }
 
     lastError = parsed.error ?? lastError;
+    lastCode = parsed.code;
+    lastStatus = response.status;
 
     // Retry once automatically when a waking server or proxy briefly returns HTML or 502/504
     const shouldRetry =
       attempt === 1 && (parsed.isHtmlResponse || response.status === 502 || response.status === 504);
     if (!shouldRetry) {
-      throw new Error(lastError);
+      throw new ApiClientError(lastError, lastCode, lastStatus);
     }
 
     await new Promise((resolve) => setTimeout(resolve, 900));
   }
 
-  throw new Error(lastError);
+  throw new ApiClientError(lastError, lastCode, lastStatus);
 }

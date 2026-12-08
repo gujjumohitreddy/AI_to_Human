@@ -1,11 +1,29 @@
 {
   "manifest_version": 3,
-  "name": "VerbaHuman — AI to Human Quick Humanizer",
-  "version": "1.0.0",
-  "description": "Humanize AI text from any webpage in one click using your VerbaHuman web app.",
-  "permissions": ["activeTab", "scripting", "storage"],
+  "name": "VerbaHuman — AI to Human Humanizer",
+  "version": "2.0.0",
+  "description": "Humanize AI text directly in any browser tab, copy clean prose, or replace page selections using your local or web VerbaHuman server.",
+  "permissions": ["activeTab", "scripting", "storage", "contextMenus"],
+  "host_permissions": [
+    "http://localhost/*",
+    "http://127.0.0.1/*",
+    "https://*/*"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Open VerbaHuman"
+    "default_title": "VerbaHuman — Humanize Text",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
   }
 }

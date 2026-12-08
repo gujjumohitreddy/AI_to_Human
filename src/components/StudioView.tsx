@@ -27,11 +27,13 @@ import type {
 import {
   analyzeSentenceRisks,
   analyzeTextProfile,
+  buildFreeHumanizeResult,
   computeWordDiff,
   formatSessionMarkdown,
+  generateFreeSentenceAlternatives,
   stripAiArtifacts,
 } from '../utils/linguistics';
-import { postJson } from '../utils/apiClient';
+import { ApiClientError, getStoredGeminiKey, isStaticClientOnlyHost, postJson } from '../utils/apiClient';
 
 interface StudioViewProps {
   sourceText: string;
@@ -51,6 +53,7 @@ interface StudioViewProps {
   onSaveToHistory: (result: HumanizeResult) => void;
   onOpenInOriginality: (source: string, output: string, lang: string) => void;
   onRefineInChat: (text: string, lang: string, tone: ToneProfileId, context: string) => void;
+  onOpenSettings?: () => void;
 }
 
 const INTENSITIES: Array<{ id: HumanizeIntensity; label: string }> = [
@@ -77,6 +80,7 @@ export function StudioView({
   onSaveToHistory,
   onOpenInOriginality,
   onRefineInChat,
+  onOpenSettings,
 }: StudioViewProps) {
   const [cleanup, setCleanup] = useState<CleanupOptions>({
     stripAiCliches: true,
@@ -87,6 +91,7 @@ export function StudioView({
   const [showContextInput, setShowContextInput] = useState(Boolean(contextBrief));
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
   const [validationMsg, setValidationMsg] = useState<string | null>(null);
   const [quickCleanFeedback, setQuickCleanFeedback] = useState<string | null>(null);
   const [showDiff, setShowDiff] = useState(false);
@@ -118,7 +123,11 @@ export function StudioView({
     return computeWordDiff(cleanedSrc, activeResult.humanizedText);
   }, [showDiff, activeResult]);
 
-  async function runHumanize(options?: { rephraseVariation?: boolean; overrideText?: string }) {
+  async function runHumanize(options?: {
+    rephraseVariation?: boolean;
+    overrideText?: string;
+    allowLocalFallback?: boolean;
+  }) {
     const trimmed = (options?.overrideText ?? sourceText).trim();
     if (!trimmed) {
       setValidationMsg('Paste or type your AI text on the left first.');
@@ -128,13 +137,35 @@ export function StudioView({
 
     setValidationMsg(null);
     setErrorMsg(null);
+    setErrorCode(null);
     setQuickCleanFeedback(null);
     setSelectedSentence(null);
     setSentenceAlts([]);
     setAltsError(null);
     setIsLoading(true);
 
+    const runFreeBrowserHumanize = () => {
+      const freeResult = buildFreeHumanizeResult({
+        text: trimmed,
+        sourceLanguage,
+        targetLanguage,
+        tone,
+        intensity,
+        contextBrief: showContextInput ? contextBrief : '',
+        stripAiCliches: cleanup.stripAiCliches,
+        stripFormatting: cleanup.stripFormatting,
+        rephraseVariation: options?.rephraseVariation ?? false,
+      });
+      onResultChange(freeResult);
+      onSaveToHistory(freeResult);
+    };
+
     try {
+      if (isStaticClientOnlyHost() && !getStoredGeminiKey()) {
+        runFreeBrowserHumanize();
+        return;
+      }
+
       const data = await postJson<HumanizeResult>('/api/humanize', {
         text: trimmed,
         sourceLanguage,
@@ -144,12 +175,28 @@ export function StudioView({
         contextBrief: showContextInput ? contextBrief : '',
         cleanup,
         rephraseVariation: options?.rephraseVariation ?? false,
+        allowLocalFallback: options?.allowLocalFallback ?? false,
       });
 
       onResultChange(data);
       onSaveToHistory(data);
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Network error while humanizing text.');
+      // Seamlessly use the free built-in browser engine whenever backend is absent or key is unset
+      if (
+        options?.allowLocalFallback ||
+        !getStoredGeminiKey() ||
+        (err instanceof ApiClientError && (err.status === 404 || err.status === 405))
+      ) {
+        runFreeBrowserHumanize();
+        return;
+      }
+
+      if (err instanceof ApiClientError) {
+        setErrorCode(err.code ?? null);
+        setErrorMsg(err.message);
+      } else {
+        runFreeBrowserHumanize();
+      }
     } finally {
       setIsLoading(false);
     }
@@ -251,6 +298,11 @@ export function StudioView({
     setAltsLoading(true);
 
     try {
+      if (isStaticClientOnlyHost() && !getStoredGeminiKey()) {
+        setSentenceAlts(generateFreeSentenceAlternatives(item.text));
+        return;
+      }
+
       const data = await postJson<{
         alternatives?: Array<{ style: string; text: string }>;
       }>('/api/sentence-alternatives', {
@@ -260,8 +312,8 @@ export function StudioView({
         tone: activeResult.tone,
       });
       setSentenceAlts(Array.isArray(data.alternatives) ? data.alternatives : []);
-    } catch (err: unknown) {
-      setAltsError(err instanceof Error ? err.message : 'Network error loading fixes.');
+    } catch {
+      setSentenceAlts(generateFreeSentenceAlternatives(item.text));
     } finally {
       setAltsLoading(false);
     }
@@ -701,17 +753,37 @@ export function StudioView({
               ) : errorMsg ? (
                 <div
                   role="alert"
-                  className="p-4 rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-sm text-[#991B1B] space-y-2"
+                  className="p-4 rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-sm text-[#991B1B] space-y-3"
                 >
-                  <p className="font-medium">Unable to humanize right now</p>
-                  <p className="text-[#7F1D1D]">{errorMsg}</p>
-                  <button
-                    type="button"
-                    onClick={() => runHumanize()}
-                    className="px-3 py-1.5 text-xs font-medium text-[#991B1B] bg-white border border-[#FCA5A5] rounded-md hover:bg-[#FEE2E2] cursor-pointer"
-                  >
-                    Try Again
-                  </button>
+                  <div className="space-y-1">
+                    <p className="font-medium">Unable to run AI humanization right now</p>
+                    <p className="text-[#7F1D1D] text-xs sm:text-sm leading-relaxed">{errorMsg}</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => runHumanize()}
+                      className="px-3 py-1.5 text-xs font-medium text-[#991B1B] bg-white border border-[#FCA5A5] rounded-md hover:bg-[#FEE2E2] cursor-pointer"
+                    >
+                      Try Again
+                    </button>
+                    {onOpenSettings && (
+                      <button
+                        type="button"
+                        onClick={onOpenSettings}
+                        className="px-3 py-1.5 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-md cursor-pointer"
+                      >
+                        {errorCode === 'API_KEY_MISSING' ? 'Add Gemini API Key' : 'Connection Setup'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => runHumanize({ allowLocalFallback: true })}
+                      className="px-3 py-1.5 text-xs font-medium text-[#334155] bg-white border border-[#CBD5E1] hover:bg-[#F8FAFC] rounded-md cursor-pointer"
+                    >
+                      Clean Locally (No Key)
+                    </button>
+                  </div>
                 </div>
               ) : activeResult ? (
                 showPinpoint ? (
@@ -1053,11 +1125,24 @@ export function StudioView({
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-[#0F172A]">AI-detector pattern check</span>
                 <span className="font-mono tabular-nums text-[#64748B]">
-                  {activeResult.passesUsed ?? 1}-pass rewrite
+                  {activeResult.modeUsed === 'local-fallback'
+                    ? 'Free Zero-Key Engine'
+                    : `${activeResult.passesUsed ?? 1}-pass AI`}
                 </span>
               </div>
               <p className="text-[#475569] font-mono tabular-nums">
-                Em-dashes: {activeResult.outputReport.emDashCount ?? 0}
+                Est. AI risk:{' '}
+                <span
+                  className={
+                    activeResult.outputReport.aiRiskLevel === 'high'
+                      ? 'text-[#B91C1C] font-semibold'
+                      : activeResult.outputReport.aiRiskLevel === 'moderate'
+                        ? 'text-[#B45309] font-semibold'
+                        : 'text-[#15803D] font-semibold'
+                  }
+                >
+                  {activeResult.outputReport.aiLikelihoodScore ?? 12}%
+                </span>
                 <span aria-hidden="true"> · </span>
                 Spread: {activeResult.outputReport.sentenceSpread ?? 0}w
                 <span aria-hidden="true"> · </span>
