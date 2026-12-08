@@ -61,6 +61,9 @@ const AI_CLICHE_PATTERNS: ClichePattern[] = [
   { phrase: 'myriad / plethora of', regex: /\b(?:a\s+)?(?:myriad|plethora)\s+of\b/gi, reason: 'Elevated synthetic quantifier' },
   { phrase: 'tailored to / designed to', regex: /\b(?:tailored\s+to|specifically\s+designed\s+to)\b/gi, reason: 'Templated AI explanation phrase' },
   { phrase: 'plays a significant role', regex: /\bplays?\s+a\s+(?:significant|key|major|central)\s+role\b/gi, reason: 'Formulaic academic AI phrase' },
+  { phrase: 'detail-oriented / analytical', regex: /\b(?:detail-oriented|results-driven|self-motivated|proven\s+track\s+record)\b/gi, reason: 'Generic AI resume buzzword' },
+  { phrase: 'technical skills include', regex: /\bmy\s+(?:technical\s+)?skills\s+include\b/gi, reason: 'Templated AI bio opener' },
+  { phrase: 'particularly interested in / expertise', regex: /\b(?:particularly\s+interested\s+in|building\s+my\s+expertise\s+in\s+these\s+areas|comfortable\s+working\s+with\s+structured\s+guidelines)\b/gi, reason: 'Formulaic AI profile phrasing' },
 ];
 
 /**
@@ -96,6 +99,15 @@ export function stripAiArtifacts(text: string): { cleanedText: string; removedCo
     result = result.replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '');
     removedCount += zwMatches.length;
     notes.push(`Removed ${zwMatches.length} hidden zero-width characters`);
+  }
+
+  // 1b. Strip pasted attachment filenames (e.g. "Resume_Name (1).pdf")
+  const fileArtifactRegex = /\b[A-Za-z0-9][A-Za-z0-9_.-]{3,}\s*(?:\(\d+\))?\.(?:pdf|docx?|txt)\b\s*/gi;
+  const fileMatches = result.match(fileArtifactRegex);
+  if (fileMatches && fileMatches.length > 0) {
+    result = result.replace(fileArtifactRegex, '');
+    removedCount += fileMatches.length;
+    notes.push(`Removed pasted file name (${fileMatches[0].trim()})`);
   }
 
   // 2. Strip leading AI chatbot preambles
@@ -585,6 +597,18 @@ export function analyzeTextProfile(text: string, referenceSource?: string): Ling
   const aiLikelihoodScore = wordCount === 0 ? 0 : Math.max(4, Math.min(99, rawAiRisk));
   const aiRiskLevel: 'low' | 'moderate' | 'high' =
     aiLikelihoodScore >= 55 ? 'high' : aiLikelihoodScore >= 28 ? 'moderate' : 'low';
+  const humanWrittenScore = wordCount === 0 ? 0 : Math.max(1, 100 - aiLikelihoodScore);
+  const resemblesAiScore =
+    wordCount === 0
+      ? 0
+      : Math.min(
+          99,
+          Math.max(
+            4,
+            Math.round(clicheTotalCount * 16 + participialTailCount * 12 + emDashCount * 10 + (structuralTells.length * 8))
+          )
+        );
+  const plagiarismRiskScore = wordCount === 0 ? 0 : Math.round(overlapPercent);
 
   return {
     wordCount,
@@ -606,6 +630,9 @@ export function analyzeTextProfile(text: string, referenceSource?: string): Ling
     humanCadenceScore,
     aiLikelihoodScore,
     aiRiskLevel,
+    humanWrittenScore,
+    resemblesAiScore,
+    plagiarismRiskScore,
     contractionCount,
     participialTailCount,
   };
@@ -945,6 +972,25 @@ const GENERAL_HUMAN_REWRITES: Array<{ pattern: RegExp; replacement: string; alt?
   { pattern: /\bsimply\b/gi, replacement: 'just', alt: 'only', reason: 'Everyday adverb' },
   { pattern: /\bmerely\b/gi, replacement: 'just', alt: 'only', reason: 'Everyday adverb' },
   { pattern: /\btherefore\b/gi, replacement: 'so', alt: 'because of that', reason: 'Plainspoken connector' },
+  // Resume, bio, LinkedIn & profile AI boilerplate rewrites
+  { pattern: /\bparticularly in ([^.!?]+?)\s+domains\b/gi, replacement: 'mostly around $1', alt: 'especially in $1 work', reason: 'Simplified AI domain phrasing' },
+  { pattern: /\bMy technical skills include\b/gi, replacement: 'Day to day, I work with', alt: 'Tools I rely on include', reason: 'Rewrote stock CV skill opener' },
+  { pattern: /\bI(?:'m| am) detail-oriented,\s*analytical\.\s*/gi, replacement: 'I catch small errors early and like breaking down messy problems. ', alt: 'I tend to notice tiny details other people miss and enjoy digging through data. ', reason: 'Replaced generic resume buzzwords' },
+  { pattern: /\bdetail-oriented\b/gi, replacement: 'careful with small details', alt: 'attentive to fine details', reason: 'Replaced CV cliché' },
+  { pattern: /\banalytical\b/gi, replacement: 'good at breaking down problems', alt: 'methodical when checking data', reason: 'Replaced CV cliché' },
+  { pattern: /\bComfortable working with structured guidelines and quality standards\b/gi, replacement: "I'm used to following strict rubrics and QA checklists", alt: 'I work well inside clear workflows and review standards', reason: 'Naturalized AI bio sentence' },
+  { pattern: /\bstructured guidelines\b/gi, replacement: 'clear rubrics', alt: 'step-by-step workflows', reason: 'Everyday phrasing' },
+  { pattern: /\bquality standards\b/gi, replacement: 'QA checks', alt: 'quality bars', reason: 'Everyday phrasing' },
+  { pattern: /\bI(?:'m| am) particularly interested in\b/gi, replacement: "Lately I've been focusing on", alt: 'Right now my main interest is', reason: 'Rewrote formulaic bio line' },
+  { pattern: /\band I(?:'m| am) looking to continue building my expertise in these areas\b/gi, replacement: 'and I want to keep sharpening my hands-on skills there', alt: 'and I hope to keep growing in that space', reason: 'Rewrote AI career objective' },
+  { pattern: /\bbuilding my expertise in\b/gi, replacement: 'growing my skills in', alt: 'getting better at', reason: 'Plainspoken phrasing' },
+  { pattern: /\bexpertise\b/gi, replacement: 'hands-on experience', alt: 'real skill', reason: 'Everyday word choice' },
+  { pattern: /\bpassionate about\b/gi, replacement: 'really into', alt: 'excited about', reason: 'Replaced CV cliché' },
+  { pattern: /\bresults-driven\b|\bresults oriented\b/gi, replacement: 'focused on real outcomes', alt: 'practical and goal-focused', reason: 'Replaced CV cliché' },
+  { pattern: /\bproficient in\b/gi, replacement: 'solid with', alt: 'comfortable using', reason: 'Plainspoken phrasing' },
+  { pattern: /\binformation verification\b/gi, replacement: 'fact-checking', alt: 'verifying sources', reason: 'Plainspoken skill name' },
+  { pattern: /\bweb research\b/gi, replacement: 'online research', alt: 'digging up sources online', reason: 'Natural skill phrasing' },
+  { pattern: /\bdomains\b/gi, replacement: 'fields', alt: 'areas', reason: 'Everyday noun' },
 ];
 
 function matchCase(source: string, replacement: string): string {

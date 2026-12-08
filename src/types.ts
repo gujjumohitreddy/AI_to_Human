@@ -76,6 +76,9 @@ export interface LinguisticReport {
   humanCadenceScore: number;
   aiLikelihoodScore?: number;
   aiRiskLevel?: 'low' | 'moderate' | 'high';
+  humanWrittenScore?: number;
+  resemblesAiScore?: number;
+  plagiarismRiskScore?: number;
   contractionCount?: number;
   participialTailCount?: number;
 }
@@ -94,7 +97,7 @@ export interface HumanizeResult {
   culturalNotes: string[];
   removedUnwanted?: RemovedUnwantedItem[];
   passesUsed?: number;
-  modeUsed?: 'gemini' | 'local-fallback';
+  modeUsed?: 'gemini' | 'local-fallback' | 'browser-ai';
   modelUsed?: string;
   toneAlignment: string;
   alternativeOpenings: string[];

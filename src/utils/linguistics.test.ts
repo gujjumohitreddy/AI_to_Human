@@ -243,3 +243,15 @@ test('zero-key free engine deeply paraphrases general non-cliche AI prose while 
   assert.ok(!res.humanizedText.includes('Pure fiction.'), 'Dramatic fragment should be softened');
   assert.ok(res.humanizedText.includes('21 kilometers'), 'Factual numbers should remain intact');
 });
+
+test('zero-key free engine strips pasted PDF filenames and rewrites AI resume/bio boilerplate', () => {
+  const cvSample =
+    "particularly in Biology, Basic Medical Science, and Diagnostics and Laboratory domains. My technical skills include Python, NLP, Excel, Google Sheets, web research, information verification, and QA/QC. Mohit_Reddy_RSI_Dataset_Expert_CV (1).pdf I'm detail-oriented, analytical. Comfortable working with structured guidelines and quality standards. I'm particularly interested in AI, machine learning, generative AI, AI evaluation, and I'm looking to continue building my expertise in these areas.";
+
+  const res = buildFreeHumanizeResult({ text: cvSample, tone: 'natural', intensity: 'deep' });
+  assert.ok(!res.humanizedText.includes('.pdf'), 'Pasted PDF filename should be removed');
+  assert.ok(!res.humanizedText.toLowerCase().includes('detail-oriented'), 'CV buzzword should be replaced');
+  assert.ok(!res.humanizedText.toLowerCase().includes('my technical skills include'), 'CV template opener should be rewritten');
+  assert.ok(res.outputReport.originalityScore >= 55, `Expected originality >= 55, got ${res.outputReport.originalityScore}`);
+  assert.ok((res.outputReport.humanWrittenScore ?? 0) >= 70);
+});

@@ -108,6 +108,25 @@
     [/\bmaintains\b/gi, 'keeps'],
     [/\bexamines\b/gi, 'looks at'],
     [/\banalyzes\b/gi, 'breaks down'],
+    [/\binfluence(?:s)?\b/gi, 'shapes'],
+    [/\bparticularly in ([^.!?]+?)\s+domains\b/gi, 'mostly around $1'],
+    [/\bMy technical skills include\b/gi, 'Day to day, I work with'],
+    [/\bI(?:'m| am) detail-oriented,\s*analytical\.\s*/gi, 'I catch small errors early and like breaking down messy problems. '],
+    [/\bdetail-oriented\b/gi, 'careful with small details'],
+    [/\banalytical\b/gi, 'good at breaking down problems'],
+    [/\bComfortable working with structured guidelines and quality standards\b/gi, "I'm used to following strict rubrics and QA checklists"],
+    [/\bstructured guidelines\b/gi, 'clear rubrics'],
+    [/\bquality standards\b/gi, 'QA checks'],
+    [/\bI(?:'m| am) particularly interested in\b/gi, "Lately I've been focusing on"],
+    [/\band I(?:'m| am) looking to continue building my expertise in these areas\b/gi, 'and I want to keep sharpening my hands-on skills there'],
+    [/\bbuilding my expertise in\b/gi, 'growing my skills in'],
+    [/\bexpertise\b/gi, 'hands-on experience'],
+    [/\bpassionate about\b/gi, 'really into'],
+    [/\bresults-driven\b|\bresults oriented\b/gi, 'focused on real outcomes'],
+    [/\bproficient in\b/gi, 'solid with'],
+    [/\binformation verification\b/gi, 'fact-checking'],
+    [/\bweb research\b/gi, 'online research'],
+    [/\bdomains\b/gi, 'fields'],
   ];
 
   const CONTRACTIONS = [
@@ -142,6 +161,7 @@
 
     let text = String(rawText || '')
       .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '')
+      .replace(/\b[A-Za-z0-9][A-Za-z0-9_.-]{3,}\s*(?:\(\d+\))?\.(?:pdf|docx?|txt)\b\s*/gi, '')
       .replace(/^(?:(?:certainly|sure|of course|absolutely|here(?:'s| is)|below is)[^\n:]*:\s*\n+)/i, '')
       .replace(/\n+(?:(?:let me know if|feel free to|hope this helps|would you like me to)[^\n]*)$/i, '')
       .replace(/\*\*([^*\n]+)\*\*/g, '$1')

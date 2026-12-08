@@ -190,12 +190,13 @@ export function OriginalityView({
         </div>
 
         <div className="p-4 sm:p-5 space-y-1">
-          <p className="text-xs font-medium text-[#64748B]">AI pattern flags</p>
+          <p className="text-xs font-medium text-[#64748B]">AI detection risk</p>
           <p className="font-mono text-2xl font-semibold tabular-nums text-[#0F172A]">
-            {candidateReport.clicheTotalCount}
+            {candidateReport.aiLikelihoodScore ?? 0}%
+            <span className="text-xs font-normal text-[#64748B]"> AI</span>
           </p>
           <p className="text-xs text-[#475569]">
-            {candidateReport.clicheTotalCount === 0 ? 'No clichés detected' : 'Synthetic markers found'}
+            {candidateReport.humanWrittenScore ?? 100}% human-written · {candidateReport.clicheTotalCount} flags
           </p>
         </div>
       </div>

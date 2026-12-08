@@ -12,6 +12,7 @@ import {
   RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -33,6 +34,7 @@ import {
   generateFreeSentenceAlternatives,
   stripAiArtifacts,
 } from '../utils/linguistics';
+import { runBrowserNeuralHumanize } from '../utils/browserAi';
 import { ApiClientError, getStoredGeminiKey, isStaticClientOnlyHost, postJson } from '../utils/apiClient';
 
 interface StudioViewProps {
@@ -90,6 +92,7 @@ export function StudioView({
   });
   const [showContextInput, setShowContextInput] = useState(Boolean(contextBrief));
   const [isLoading, setIsLoading] = useState(false);
+  const [neuralProgress, setNeuralProgress] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [validationMsg, setValidationMsg] = useState<string | null>(null);
@@ -127,6 +130,7 @@ export function StudioView({
     rephraseVariation?: boolean;
     overrideText?: string;
     allowLocalFallback?: boolean;
+    useBrowserNeural?: boolean;
   }) {
     const trimmed = (options?.overrideText ?? sourceText).trim();
     if (!trimmed) {
@@ -142,6 +146,7 @@ export function StudioView({
     setSelectedSentence(null);
     setSentenceAlts([]);
     setAltsError(null);
+    setNeuralProgress(null);
     setIsLoading(true);
 
     const runFreeBrowserHumanize = () => {
@@ -161,6 +166,22 @@ export function StudioView({
     };
 
     try {
+      if (options?.useBrowserNeural) {
+        const neuralRes = await runBrowserNeuralHumanize({
+          text: trimmed,
+          sourceLanguage,
+          targetLanguage,
+          tone,
+          intensity,
+          contextBrief: showContextInput ? contextBrief : '',
+          rephraseVariation: options?.rephraseVariation ?? false,
+          onProgress: (label) => setNeuralProgress(label),
+        });
+        onResultChange(neuralRes);
+        onSaveToHistory(neuralRes);
+        return;
+      }
+
       if (isStaticClientOnlyHost() && !getStoredGeminiKey()) {
         runFreeBrowserHumanize();
         return;
@@ -183,6 +204,7 @@ export function StudioView({
     } catch (err: unknown) {
       // Seamlessly use the free built-in browser engine whenever backend is absent or key is unset
       if (
+        options?.useBrowserNeural ||
         options?.allowLocalFallback ||
         !getStoredGeminiKey() ||
         (err instanceof ApiClientError && (err.status === 404 || err.status === 405))
@@ -199,6 +221,7 @@ export function StudioView({
       }
     } finally {
       setIsLoading(false);
+      setNeuralProgress(null);
     }
   }
 
@@ -645,15 +668,27 @@ export function StudioView({
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => runHumanize()}
-                disabled={isLoading}
-                className="inline-flex items-center justify-center gap-2 px-6 py-2.5 min-h-[42px] text-sm font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:bg-[#94A3B8] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
-              >
-                {isLoading ? (intensity === 'deep' ? '2-Pass Humanizing…' : 'Humanizing…') : 'Humanize'}
-                {!isLoading && <ArrowRight className="w-4 h-4" aria-hidden="true" />}
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => runHumanize({ useBrowserNeural: true })}
+                  disabled={isLoading}
+                  title="Run a real neural language model directly inside your browser (100% free, zero API keys; downloads compact model once)"
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[42px] text-xs font-semibold text-[#1D4ED8] bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                  Neural AI (Free)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => runHumanize()}
+                  disabled={isLoading}
+                  className="inline-flex items-center justify-center gap-2 px-6 py-2.5 min-h-[42px] text-sm font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:bg-[#94A3B8] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+                >
+                  {isLoading ? (intensity === 'deep' ? 'Humanizing…' : 'Humanizing…') : 'Humanize'}
+                  {!isLoading && <ArrowRight className="w-4 h-4" aria-hidden="true" />}
+                </button>
+              </div>
             </div>
           </div>
 
@@ -745,6 +780,11 @@ export function StudioView({
             <div className="flex-1 px-5 py-4 flex flex-col">
               {isLoading ? (
                 <div className="space-y-3 py-2" aria-busy="true" aria-label="Generating humanized prose">
+                  {neuralProgress && (
+                    <p className="text-xs font-medium text-[#1D4ED8] bg-[#EFF6FF] border border-[#BFDBFE] rounded-md px-3 py-2">
+                      {neuralProgress}
+                    </p>
+                  )}
                   <div className="h-4 bg-[#F1F5F9] rounded w-11/12" />
                   <div className="h-4 bg-[#F1F5F9] rounded w-full" />
                   <div className="h-4 bg-[#F1F5F9] rounded w-5/6" />
@@ -1103,19 +1143,35 @@ export function StudioView({
           <div className="p-5 bg-[#FAFBFD] space-y-4">
             <div className="grid grid-cols-2 gap-3 pb-3 border-b border-[#E2E8F0]">
               <div>
+                <p className="text-xs text-[#64748B]">Human-written</p>
+                <p className="font-mono text-xl font-semibold tabular-nums text-[#15803D]">
+                  {activeResult.outputReport.humanWrittenScore ??
+                    Math.max(1, 100 - (activeResult.outputReport.aiLikelihoodScore ?? 12))}
+                  %
+                </p>
+              </div>
+              <div>
                 <p className="text-xs text-[#64748B]">Originality</p>
                 <p
                   data-testid="metric-originality"
                   className="font-mono text-xl font-semibold tabular-nums text-[#0F172A]"
                 >
-                  {activeResult.outputReport.originalityScore.toFixed(2)}%
+                  {activeResult.outputReport.originalityScore.toFixed(1)}%
                 </p>
               </div>
               <div>
-                <p className="text-xs text-[#64748B]">Human cadence</p>
-                <p className="font-mono text-xl font-semibold tabular-nums text-[#0F172A]">
-                  {activeResult.outputReport.humanCadenceScore}
-                  <span className="text-xs font-normal text-[#64748B]">/100</span>
+                <p className="text-xs text-[#64748B]">Resembles AI</p>
+                <p className="font-mono text-sm font-semibold tabular-nums text-[#0F172A]">
+                  {activeResult.outputReport.resemblesAiScore ??
+                    activeResult.outputReport.aiLikelihoodScore ??
+                    8}
+                  %
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-[#64748B]">Plagiarism overlap</p>
+                <p className="font-mono text-sm font-semibold tabular-nums text-[#0F172A]">
+                  {activeResult.outputReport.overlapPercent.toFixed(1)}%
                 </p>
               </div>
             </div>
@@ -1123,26 +1179,17 @@ export function StudioView({
             {/* Structural AI-Detector Tell Audit */}
             <div className="space-y-1.5 pb-3 border-b border-[#E2E8F0] text-xs" data-testid="ai-tell-audit">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-[#0F172A]">AI-detector pattern check</span>
+                <span className="font-semibold text-[#0F172A]">Industry AI-pattern check</span>
                 <span className="font-mono tabular-nums text-[#64748B]">
-                  {activeResult.modeUsed === 'local-fallback'
-                    ? 'Free Zero-Key Engine'
-                    : `${activeResult.passesUsed ?? 1}-pass AI`}
+                  {activeResult.modeUsed === 'browser-ai'
+                    ? 'Free Browser AI'
+                    : activeResult.modeUsed === 'local-fallback'
+                      ? 'Free Zero-Key'
+                      : `${activeResult.passesUsed ?? 1}-pass AI`}
                 </span>
               </div>
               <p className="text-[#475569] font-mono tabular-nums">
-                Est. AI risk:{' '}
-                <span
-                  className={
-                    activeResult.outputReport.aiRiskLevel === 'high'
-                      ? 'text-[#B91C1C] font-semibold'
-                      : activeResult.outputReport.aiRiskLevel === 'moderate'
-                        ? 'text-[#B45309] font-semibold'
-                        : 'text-[#15803D] font-semibold'
-                  }
-                >
-                  {activeResult.outputReport.aiLikelihoodScore ?? 12}%
-                </span>
+                Cadence: {activeResult.outputReport.humanCadenceScore}/100
                 <span aria-hidden="true"> · </span>
                 Spread: {activeResult.outputReport.sentenceSpread ?? 0}w
                 <span aria-hidden="true"> · </span>
