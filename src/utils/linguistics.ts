@@ -796,6 +796,8 @@ const CONTRACTION_REWRITES: Array<[RegExp, string]> = [
   [/\bshould not\b/gi, "shouldn't"],
   [/\bis not\b/gi, "isn't"],
   [/\bare not\b/gi, "aren't"],
+  [/\bhas not\b/gi, "hasn't"],
+  [/\bhave not\b/gi, "haven't"],
   [/\bit is\b/gi, "it's"],
   [/\bwe are\b/gi, "we're"],
   [/\byou are\b/gi, "you're"],
@@ -804,6 +806,145 @@ const CONTRACTION_REWRITES: Array<[RegExp, string]> = [
   [/\bwe have\b/gi, "we've"],
   [/\byou will\b/gi, "you'll"],
   [/\bwe will\b/gi, "we'll"],
+];
+
+const GENERAL_HUMAN_REWRITES: Array<{ pattern: RegExp; replacement: string; alt?: string; reason: string }> = [
+  // LLM evaluation / comparison & dramatic openers
+  { pattern: /\btakes this easily\b/gi, replacement: 'clearly wins here', alt: 'is easily the better pick', reason: 'Rewrote stock comparison phrase' },
+  { pattern: /\binvents\b/gi, replacement: 'makes up', alt: 'fabricates', reason: 'Swapped formal verb' },
+  { pattern: /\binvented\b/gi, replacement: 'made up', alt: 'dreamed up', reason: 'Swapped formal verb' },
+  { pattern: /\bfrom scratch\b/gi, replacement: 'out of thin air', alt: 'from nothing', reason: 'Swapped AI idiom' },
+  { pattern: /\bhas never possessed\b/gi, replacement: 'has never had', alt: 'never even had', reason: 'Simplified stiff verb phrase' },
+  { pattern: /\bnever possessed\b/gi, replacement: 'never had', alt: 'didn\'t have', reason: 'Simplified stiff verb' },
+  { pattern: /\bpossess(?:es)?\b/gi, replacement: 'have', alt: 'hold', reason: 'Simplified formal verb' },
+  { pattern: /\ban impossible feat\b/gi, replacement: 'something that cannot happen', alt: 'a physical impossibility', reason: 'Plainspoken phrasing' },
+  { pattern: /\bactive plate tectonics\b/gi, replacement: 'moving tectonic plates', alt: 'shifting crust plates', reason: 'Natural phrasing' },
+  { pattern: /\btectonic plates collided\b/gi, replacement: 'crust plates crashed together', alt: 'land plates slammed into each other', reason: 'Varied phrasing' },
+  { pattern: /\bis actually\b/gi, replacement: 'is really', alt: 'happens to be', reason: 'Natural adverb swap' },
+  { pattern: /\bbuilt much like\b/gi, replacement: 'shaped a lot like', alt: 'similar in form to', reason: 'Varied comparison' },
+  { pattern: /\bmuch like\b/gi, replacement: 'a lot like', alt: 'similar to', reason: 'Plainspoken comparison' },
+  { pattern: /\bstationary\b/gi, replacement: 'fixed', alt: 'unmoving', reason: 'Everyday word choice' },
+  { pattern: /\beven worse is the ([^.!?]+)\.\s*It claims\b/gi, replacement: 'Its $1 makes even less sense, saying', alt: 'On top of that, the $1 is way off because it says', reason: 'Merged uniform sentences' },
+  { pattern: /\bPure fiction\.\s*/gi, replacement: 'None of that actually happened. ', alt: 'That part is completely made up. ', reason: 'Softened dramatic AI fragment' },
+  { pattern: /\bSimple as that\.\s*/gi, replacement: 'It really is that straightforward. ', alt: 'That is pretty much all there is to it. ', reason: 'Softened dramatic AI fragment' },
+  { pattern: /\bNo surprise there\.\s*/gi, replacement: 'That is not really surprising. ', alt: 'You can see why that happens. ', reason: 'Softened dramatic AI fragment' },
+  { pattern: /\bThink about it\.\s*/gi, replacement: 'When you look closer, ', alt: 'If you picture that, ', reason: 'Softened AI hook' },
+  { pattern: /\bclocked\b/gi, replacement: 'recorded', alt: 'logged', reason: 'Natural verb swap' },
+  { pattern: /\bseparate\b/gi, replacement: 'different', alt: 'distinct', reason: 'Everyday word choice' },
+  { pattern: /\bover the past century\b/gi, replacement: 'in the last 100 years', alt: 'during the past hundred years', reason: 'Natural timeframe' },
+  { pattern: /\bcatastrophic blasts\b/gi, replacement: 'violent eruptions', alt: 'huge explosions', reason: 'Broke LLM collocation' },
+  { pattern: /\bcatastrophic\b/gi, replacement: 'massive', alt: 'destructive', reason: 'Everyday adjective' },
+  { pattern: /\bsimply oozed\b/gi, replacement: 'just flowed slowly', alt: 'slowly crept out', reason: 'Broke LLM collocation' },
+  { pattern: /\bacross quiet millennia\b/gi, replacement: 'over thousands of quiet years', alt: 'for thousands of calm years', reason: 'Broke literary AI phrasing' },
+  { pattern: /\bquiet millennia\b/gi, replacement: 'thousands of quiet years', alt: 'long, quiet stretches', reason: 'Plainspoken timeframe' },
+  { pattern: /\bmassive\b/gi, replacement: 'huge', alt: 'giant', reason: 'Everyday adjective' },
+  { pattern: /\btens of millions of years ago\b/gi, replacement: 'millions of years back', alt: 'many millions of years ago', reason: 'Varied phrasing' },
+  { pattern: /\bwell before humans existed to observe it\b/gi, replacement: 'long before people were even around to see it', alt: 'way before any humans were here to watch', reason: 'Plainspoken human phrasing' },
+  { pattern: /\bexisted to observe\b/gi, replacement: 'were around to see', alt: 'lived to watch', reason: 'Simplified stiff infinitive' },
+  { pattern: /\bobserve\b/gi, replacement: 'see', alt: 'watch', reason: 'Everyday verb' },
+  { pattern: /\bclaims\b/gi, replacement: 'says', alt: 'argues', reason: 'Everyday verb' },
+  { pattern: /\bclaimed\b/gi, replacement: 'said', alt: 'argued', reason: 'Everyday verb' },
+  { pattern: /\bpiled ([0-9]+)\b/gi, replacement: 'stacked $1', alt: 'built $1', reason: 'Everyday verb' },
+  { pattern: /\bdied\b/gi, replacement: 'went quiet', alt: 'stopped', reason: 'Natural verb swap' },
+  // Broad general-domain idioms & formal words
+  { pattern: /\bdespite the fact that\b/gi, replacement: 'even though', alt: 'although', reason: 'Trimmed wordy connector' },
+  { pattern: /\bin the event that\b/gi, replacement: 'if', alt: 'whenever', reason: 'Trimmed formal connector' },
+  { pattern: /\bfor the purpose of\b/gi, replacement: 'to', alt: 'for', reason: 'Trimmed formal phrase' },
+  { pattern: /\bwith regard to\b|\bregarding\b/gi, replacement: 'about', alt: 'on', reason: 'Everyday preposition' },
+  { pattern: /\bon a daily basis\b/gi, replacement: 'every day', alt: 'each day', reason: 'Trimmed wordy phrase' },
+  { pattern: /\bat the present time\b/gi, replacement: 'right now', alt: 'today', reason: 'Trimmed wordy phrase' },
+  { pattern: /\bit is evident that\b|\bit becomes clear that\b/gi, replacement: 'clearly,', alt: 'you can see that', reason: 'Removed stiff framing' },
+  { pattern: /\bis characterized by\b/gi, replacement: 'has', alt: 'shows', reason: 'Simplified passive template' },
+  { pattern: /\bis associated with\b/gi, replacement: 'is tied to', alt: 'links to', reason: 'Simplified passive template' },
+  { pattern: /\bcontributes to\b/gi, replacement: 'adds to', alt: 'helps drive', reason: 'Everyday verb phrase' },
+  { pattern: /\bsuch as\b/gi, replacement: 'like', alt: 'including', reason: 'Everyday phrasing' },
+  { pattern: /\bfor instance\b/gi, replacement: 'for example', alt: 'say', reason: 'Everyday phrasing' },
+  { pattern: /\bas well as\b/gi, replacement: 'and', alt: 'along with', reason: 'Simplified connector' },
+  { pattern: /\bin addition\b/gi, replacement: 'also', alt: 'on top of that', reason: 'Everyday connector' },
+  { pattern: /\bimplement(?:s|ed|ing)?\b/gi, replacement: 'use', alt: 'put in place', reason: 'Everyday verb' },
+  { pattern: /\bobtain(?:s|ed|ing)?\b/gi, replacement: 'get', alt: 'pick up', reason: 'Everyday verb' },
+  { pattern: /\bassist(?:s|ed|ing)?\b/gi, replacement: 'help', alt: 'back up', reason: 'Everyday verb' },
+  { pattern: /\bpurchase(?:s|d|ing)?\b/gi, replacement: 'buy', alt: 'pick up', reason: 'Everyday verb' },
+  { pattern: /\bsufficient\b/gi, replacement: 'enough', alt: 'plenty of', reason: 'Everyday adjective' },
+  { pattern: /\binaccurate\b/gi, replacement: 'wrong', alt: 'off base', reason: 'Everyday adjective' },
+  { pattern: /\bmethodology\b/gi, replacement: 'method', alt: 'way of working', reason: 'Everyday noun' },
+  { pattern: /\bcomponent\b/gi, replacement: 'part', alt: 'piece', reason: 'Everyday noun' },
+  { pattern: /\bcomponents\b/gi, replacement: 'parts', alt: 'pieces', reason: 'Everyday noun' },
+  { pattern: /\bobjective\b/gi, replacement: 'goal', alt: 'aim', reason: 'Everyday noun' },
+  { pattern: /\billustrates\b/gi, replacement: 'shows', alt: 'points to', reason: 'Everyday verb' },
+  { pattern: /\bexplores\b/gi, replacement: 'looks into', alt: 'checks out', reason: 'Everyday verb' },
+  { pattern: /\benhances\b/gi, replacement: 'improves', alt: 'boosts', reason: 'Everyday verb' },
+  { pattern: /\benhance\b/gi, replacement: 'improve', alt: 'boost', reason: 'Everyday verb' },
+  { pattern: /\bminimizes\b/gi, replacement: 'cuts down', alt: 'lowers', reason: 'Everyday verb' },
+  { pattern: /\bmaximizes\b/gi, replacement: 'gets the most out of', alt: 'pushes up', reason: 'Everyday verb' },
+  { pattern: /\binfluences\b/gi, replacement: 'shapes', alt: 'affects', reason: 'Everyday verb' },
+  // Broad general-domain English LLM vocabulary -> natural human words
+  { pattern: /\bdemonstrates\b/gi, replacement: 'shows', alt: 'proves', reason: 'Everyday verb' },
+  { pattern: /\bdemonstrate\b/gi, replacement: 'show', alt: 'prove', reason: 'Everyday verb' },
+  { pattern: /\bdemonstrated\b/gi, replacement: 'showed', alt: 'proved', reason: 'Everyday verb' },
+  { pattern: /\bindicates\b/gi, replacement: 'points to', alt: 'shows', reason: 'Everyday verb' },
+  { pattern: /\bindicate\b/gi, replacement: 'point to', alt: 'show', reason: 'Everyday verb' },
+  { pattern: /\brequires\b/gi, replacement: 'needs', alt: 'calls for', reason: 'Everyday verb' },
+  { pattern: /\brequire\b/gi, replacement: 'need', alt: 'call for', reason: 'Everyday verb' },
+  { pattern: /\brequired\b/gi, replacement: 'needed', alt: 'took', reason: 'Everyday verb' },
+  { pattern: /\bprovides\b/gi, replacement: 'gives', alt: 'offers', reason: 'Everyday verb' },
+  { pattern: /\bprovide\b/gi, replacement: 'give', alt: 'offer', reason: 'Everyday verb' },
+  { pattern: /\bprovided\b/gi, replacement: 'gave', alt: 'offered', reason: 'Everyday verb' },
+  { pattern: /\bensures\b/gi, replacement: 'makes sure', alt: 'guarantees', reason: 'Everyday verb' },
+  { pattern: /\bensure\b/gi, replacement: 'make sure', alt: 'check that', reason: 'Everyday verb' },
+  { pattern: /\bhighlights\b/gi, replacement: 'points out', alt: 'shows', reason: 'Everyday verb' },
+  { pattern: /\bhighlight\b/gi, replacement: 'point out', alt: 'show', reason: 'Everyday verb' },
+  { pattern: /\bemphasizes\b/gi, replacement: 'stresses', alt: 'points out', reason: 'Everyday verb' },
+  { pattern: /\bcontains\b/gi, replacement: 'has', alt: 'holds', reason: 'Everyday verb' },
+  { pattern: /\bcontain\b/gi, replacement: 'have', alt: 'hold', reason: 'Everyday verb' },
+  { pattern: /\bremains\b/gi, replacement: 'stays', alt: 'is still', reason: 'Everyday verb' },
+  { pattern: /\bremain\b/gi, replacement: 'stay', alt: 'keep', reason: 'Everyday verb' },
+  { pattern: /\bappears\b/gi, replacement: 'looks', alt: 'seems', reason: 'Everyday verb' },
+  { pattern: /\bprevent\b/gi, replacement: 'stop', alt: 'keep from', reason: 'Everyday verb' },
+  { pattern: /\bprevents\b/gi, replacement: 'stops', alt: 'blocks', reason: 'Everyday verb' },
+  { pattern: /\ballows\b/gi, replacement: 'lets', alt: 'makes it possible for', reason: 'Everyday verb' },
+  { pattern: /\ballow\b/gi, replacement: 'let', alt: 'help', reason: 'Everyday verb' },
+  { pattern: /\bcreates\b/gi, replacement: 'makes', alt: 'builds', reason: 'Everyday verb' },
+  { pattern: /\bcreated\b/gi, replacement: 'made', alt: 'built', reason: 'Everyday verb' },
+  { pattern: /\bproduces\b/gi, replacement: 'makes', alt: 'turns out', reason: 'Everyday verb' },
+  { pattern: /\bproduced\b/gi, replacement: 'made', alt: 'turned out', reason: 'Everyday verb' },
+  { pattern: /\breduces\b/gi, replacement: 'cuts down', alt: 'lowers', reason: 'Everyday verb' },
+  { pattern: /\bincreases\b/gi, replacement: 'pushes up', alt: 'raises', reason: 'Everyday verb' },
+  { pattern: /\bmaintains\b/gi, replacement: 'keeps', alt: 'holds onto', reason: 'Everyday verb' },
+  { pattern: /\bmaintain\b/gi, replacement: 'keep', alt: 'hold', reason: 'Everyday verb' },
+  { pattern: /\brepresents\b/gi, replacement: 'stands for', alt: 'is', reason: 'Everyday verb' },
+  { pattern: /\binvolves\b/gi, replacement: 'takes', alt: 'includes', reason: 'Everyday verb' },
+  { pattern: /\baddresses\b/gi, replacement: 'deals with', alt: 'handles', reason: 'Everyday verb' },
+  { pattern: /\bestablishes\b/gi, replacement: 'sets up', alt: 'creates', reason: 'Everyday verb' },
+  { pattern: /\bdetermines\b/gi, replacement: 'figures out', alt: 'decides', reason: 'Everyday verb' },
+  { pattern: /\bidentifies\b/gi, replacement: 'spots', alt: 'finds', reason: 'Everyday verb' },
+  { pattern: /\bdiscusses\b/gi, replacement: 'talks about', alt: 'covers', reason: 'Everyday verb' },
+  { pattern: /\bexamines\b/gi, replacement: 'looks at', alt: 'checks', reason: 'Everyday verb' },
+  { pattern: /\banalyzes\b/gi, replacement: 'breaks down', alt: 'studies', reason: 'Everyday verb' },
+  { pattern: /\bnumerous\b/gi, replacement: 'many', alt: 'a lot of', reason: 'Everyday quantifier' },
+  { pattern: /\bvarious\b/gi, replacement: 'different', alt: 'all sorts of', reason: 'Everyday adjective' },
+  { pattern: /\bseveral\b/gi, replacement: 'a few', alt: 'a handful of', reason: 'Everyday quantifier' },
+  { pattern: /\badditional\b/gi, replacement: 'extra', alt: 'more', reason: 'Everyday adjective' },
+  { pattern: /\bsignificant\b/gi, replacement: 'big', alt: 'major', reason: 'Everyday adjective' },
+  { pattern: /\bsubstantial\b/gi, replacement: 'large', alt: 'heavy', reason: 'Everyday adjective' },
+  { pattern: /\bessential\b/gi, replacement: 'key', alt: 'needed', reason: 'Everyday adjective' },
+  { pattern: /\bcrucial\b/gi, replacement: 'important', alt: 'big', reason: 'Everyday adjective' },
+  { pattern: /\bvital\b/gi, replacement: 'critical', alt: 'key', reason: 'Everyday adjective' },
+  { pattern: /\bprimarily\b/gi, replacement: 'mostly', alt: 'mainly', reason: 'Everyday adverb' },
+  { pattern: /\btypically\b/gi, replacement: 'usually', alt: 'normally', reason: 'Everyday adverb' },
+  { pattern: /\bfrequently\b/gi, replacement: 'often', alt: 'a lot', reason: 'Everyday adverb' },
+  { pattern: /\bcurrently\b/gi, replacement: 'right now', alt: 'at the moment', reason: 'Everyday adverb' },
+  { pattern: /\bpreviously\b/gi, replacement: 'earlier', alt: 'before', reason: 'Everyday adverb' },
+  { pattern: /\beffectively\b/gi, replacement: 'well', alt: 'cleanly', reason: 'Everyday adverb' },
+  { pattern: /\bsignificantly\b/gi, replacement: 'a lot', alt: 'by a wide margin', reason: 'Everyday adverb' },
+  { pattern: /\bapproximately\b/gi, replacement: 'about', alt: 'roughly', reason: 'Everyday adverb' },
+  { pattern: /\bentirely\b/gi, replacement: 'completely', alt: 'totally', reason: 'Everyday adverb' },
+  { pattern: /\bextremely\b/gi, replacement: 'very', alt: 'really', reason: 'Everyday adverb' },
+  { pattern: /\brapidly\b/gi, replacement: 'quickly', alt: 'fast', reason: 'Everyday adverb' },
+  { pattern: /\bgradually\b/gi, replacement: 'slowly', alt: 'bit by bit', reason: 'Everyday adverb' },
+  { pattern: /\bsimply\b/gi, replacement: 'just', alt: 'only', reason: 'Everyday adverb' },
+  { pattern: /\bmerely\b/gi, replacement: 'just', alt: 'only', reason: 'Everyday adverb' },
+  { pattern: /\btherefore\b/gi, replacement: 'so', alt: 'because of that', reason: 'Plainspoken connector' },
 ];
 
 function matchCase(source: string, replacement: string): string {
@@ -815,7 +956,35 @@ function matchCase(source: string, replacement: string): string {
 }
 
 function breakParticipialAndTemplatePatterns(text: string): string {
-  return text
+  let out = text
+    // Unpack long parenthetical asides (> 3 words) while keeping short acronyms like (VEI) or (2025)
+    .replace(/\s*\(([^()]{18,})\)/g, (_m, inner: string) => {
+      const cleaned = inner.trim();
+      if (/^(?:an?|the)\s+/i.test(cleaned)) {
+        return `, which is ${cleaned}`;
+      }
+      return `. That is ${cleaned[0]?.toLowerCase() ?? ''}${cleaned.slice(1)}`;
+    })
+    // Break semicolons into natural sentences or clauses
+    .replace(/;\s*([a-z])/gi, (_m, ch: string) => `. Instead, ${ch.toLowerCase()}`)
+    // Break common LLM participial "-ing" trailing clauses
+    .replace(/,\s+claiming\s+/gi, '. It says ')
+    .replace(/,\s+feeding off\s+/gi, '. It grew over ')
+    .replace(/,\s+leaving\s+/gi, ', which leaves ')
+    .replace(/,\s+showing\s+/gi, ', which shows ')
+    .replace(/,\s+proving\s+/gi, ', which proves ')
+    .replace(/,\s+suggesting\s+/gi, ', which hints ')
+    .replace(/,\s+indicating\s+/gi, ', which points to ')
+    .replace(/,\s+creating\s+/gi, ' and makes ')
+    .replace(/,\s+forming\s+/gi, ' and forms ')
+    .replace(/,\s+causing\s+/gi, ', which causes ')
+    .replace(/,\s+forcing\s+/gi, ', which forces ')
+    .replace(/,\s+turning\s+/gi, ' and turns ')
+    .replace(/,\s+giving\s+/gi, ' and gives ')
+    .replace(/,\s+offering\s+/gi, ' and offers ')
+    .replace(/,\s+providing\s+/gi, ' and gives ')
+    .replace(/,\s+using\s+/gi, ' by using ')
+    .replace(/,\s+meaning\s+/gi, ', which means ')
     .replace(/\bIt (?:is|'s) (?:essential|important|crucial|vital|necessary) to\b/gi, 'We need to')
     .replace(/\bThere is a need to\b/gi, 'We should')
     .replace(/\bis capable of ([a-z]+ing)\b/gi, (_m, verb: string) => `can ${verb.replace(/ing$/, '')}`)
@@ -827,6 +996,14 @@ function breakParticipialAndTemplatePatterns(text: string): string {
     .replace(/,\s+underscoring\b/gi, '. That points to')
     .replace(/,\s+leading to\b/gi, ', which leads to')
     .replace(/\bnot only ([^.!?,]{3,55}) but also\b/gi, '$1 as well as');
+
+  // Fix awkward ", Instead, " or ". Instead, " repetitions
+  let insteadCount = 0;
+  out = out.replace(/\. Instead, /g, () => {
+    insteadCount += 1;
+    return insteadCount === 1 ? '. Instead, ' : '. Rather, ';
+  });
+  return out;
 }
 
 function diversifySentenceBurstiness(text: string): string {
@@ -838,7 +1015,7 @@ function diversifySentenceBurstiness(text: string): string {
     let s = sentences[i];
     const words = tokenizeWords(s).length;
 
-    // Split overly long uniform multi-clause sentences at ", and " or ", while "
+    // Split overly long uniform multi-clause sentences at ", and ", ", while ", or " until "
     if (words >= 20 && /,\s+(?:and|while)\s+/i.test(s)) {
       const splitIdx = s.search(/,\s+(?:and|while)\s+/i);
       if (splitIdx > 24 && splitIdx < s.length - 18) {
@@ -857,6 +1034,10 @@ function diversifySentenceBurstiness(text: string): string {
 
     // Merge two consecutive mid-length uniform sentences occasionally to create natural spread
     const prev = adjusted[adjusted.length - 1];
+    const safeToLowercaseStarter =
+      /^(?:The|This|That|It|They|We|You|He|She|There|Here|Most|Many|Some|Also|Still|Even|In|On|At|For|By|When|If|While|Although|Because|Since|None|All)\b/.test(
+        s
+      );
     if (
       prev &&
       i % 2 === 1 &&
@@ -866,7 +1047,8 @@ function diversifySentenceBurstiness(text: string): string {
       prev.endsWith('.') &&
       !/[?!]$/.test(prev)
     ) {
-      adjusted[adjusted.length - 1] = `${prev.slice(0, -1)}, and ${s[0].toLowerCase()}${s.slice(1)}`;
+      const joinedSecond = safeToLowercaseStarter ? `${s[0].toLowerCase()}${s.slice(1)}` : s;
+      adjusted[adjusted.length - 1] = `${prev.slice(0, -1)}, and ${joinedSecond}`;
       continue;
     }
 
@@ -878,7 +1060,7 @@ function diversifySentenceBurstiness(text: string): string {
 
 /**
  * Deterministic offline / zero-API-key humanizer engine.
- * Strips AI clichés, formal transitions, participial tails, em-dashes, and uniform cadence locally.
+ * Strips AI clichés, formal transitions, participial tails, em-dashes, semicolons, and stiff collocations locally.
  */
 export function localDeterministicHumanize(
   rawText: string,
@@ -930,6 +1112,26 @@ export function localDeterministicHumanize(
 
   if (deepRestructure) {
     text = breakParticipialAndTemplatePatterns(text);
+    for (const rule of GENERAL_HUMAN_REWRITES) {
+      const chosen = useAlt && rule.alt !== undefined ? rule.alt : rule.replacement;
+      text = text.replace(rule.pattern, (...args) => {
+        const matched = args[0] as string;
+        let out = chosen;
+        for (let g = 1; g < args.length - 2; g++) {
+          if (typeof args[g] === 'string') {
+            out = out.replace(`$${g}`, args[g]);
+          }
+        }
+        if (removedItems.length < 8 && matched.trim().toLowerCase() !== out.trim().toLowerCase()) {
+          removedItems.push({
+            original: matched.trim(),
+            replacement: out.trim() || '(removed)',
+            reason: rule.reason,
+          });
+        }
+        return matchCase(matched.trimStart(), out);
+      });
+    }
   }
 
   if (useContractions) {

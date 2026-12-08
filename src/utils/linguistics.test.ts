@@ -231,3 +231,15 @@ test('zero-key free engine supports Studio, Pinpoint alternatives, Originality, 
   assert.equal(chat.role, 'assistant');
   assert.ok(chat.content.toLowerCase().includes('sorry'));
 });
+
+test('zero-key free engine deeply paraphrases general non-cliche AI prose while preserving proper nouns', () => {
+  const sample =
+    'Response A takes this easily. Response B invents its geology from scratch, claiming Olympus Mons rose where two massive tectonic plates collided (an impossible feat on a world that has never possessed active plate tectonics). The giant is actually a shield volcano built much like the Hawaiian chain, feeding off a stationary mantle hotspot until basalt piled 21 kilometers high. Even worse is the eruption history. It claims researchers clocked five separate Volcanic Explosivity Index (VEI) 8 super-eruptions over the past century. Pure fiction. Olympus Mons never exploded in catastrophic blasts; runny basaltic lava simply oozed across quiet millennia until the volcanic engine died tens of millions of years ago, well before humans existed to observe it.';
+
+  const res = buildFreeHumanizeResult({ text: sample, tone: 'natural', intensity: 'deep' });
+  assert.ok(res.outputReport.originalityScore >= 70, `Expected originality >= 70, got ${res.outputReport.originalityScore}`);
+  assert.ok(res.humanizedText.includes('Olympus Mons'), 'Proper noun capitalization should remain intact');
+  assert.ok(!res.humanizedText.includes(';'), 'Semicolons should be broken into natural sentences');
+  assert.ok(!res.humanizedText.includes('Pure fiction.'), 'Dramatic fragment should be softened');
+  assert.ok(res.humanizedText.includes('21 kilometers'), 'Factual numbers should remain intact');
+});
