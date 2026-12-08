@@ -3,21 +3,24 @@ import {
   analyzeTextProfile,
   applyDeterministicDeAiCleanup,
   buildFreeHumanizeResult,
+  computeNgramOverlap,
+  splitSentences,
   stripAiArtifacts,
 } from './linguistics';
 
 const TRANSFORMERS_CDN = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1';
-const WEBGPU_MODEL_ID = 'onnx-community/Qwen2.5-0.5B-Instruct';
-const WASM_MODEL_ID = 'HuggingFaceTB/SmolLM2-360M-Instruct';
+const WEBGPU_CHAT_MODEL_ID = 'onnx-community/Qwen2.5-0.5B-Instruct';
+const SEQ2SEQ_PARAPHRASE_MODEL_ID = 'Xenova/LaMini-Flan-T5-248M';
 
-type TextGenPipeline = (
-  messages: Array<{ role: string; content: string }>,
+type GenericPipeline = (
+  input: unknown,
   options: Record<string, unknown>
-) => Promise<Array<{ generated_text: Array<{ role: string; content: string }> | string }>>;
+) => Promise<Array<{ generated_text?: unknown }>>;
 
-let cachedGenerator: TextGenPipeline | null = null;
+let cachedGenerator: GenericPipeline | null = null;
+let cachedTask: 'text-generation' | 'text2text-generation' | null = null;
 let cachedModelId: string | null = null;
-let loadingPromise: Promise<TextGenPipeline> | null = null;
+let loadingPromise: Promise<GenericPipeline> | null = null;
 
 interface ChromeLanguageModelSession {
   prompt: (input: string) => Promise<string>;
@@ -46,7 +49,7 @@ async function tryChromeBuiltInAi(
     }
     const session = await g.LanguageModel.create({
       systemPrompt,
-      temperature: 0.9,
+      temperature: 0.92,
       topK: 40,
     });
     try {
@@ -71,31 +74,34 @@ async function hasWebGpu(): Promise<boolean> {
   }
 }
 
-async function getTransformersGenerator(
+async function getNeuralGenerator(
   onProgress?: (label: string, percent?: number) => void
-): Promise<{ generator: TextGenPipeline; modelId: string }> {
-  if (cachedGenerator && cachedModelId) {
-    return { generator: cachedGenerator, modelId: cachedModelId };
+): Promise<{ generator: GenericPipeline; task: 'text-generation' | 'text2text-generation'; modelId: string }> {
+  if (cachedGenerator && cachedTask && cachedModelId) {
+    return { generator: cachedGenerator, task: cachedTask, modelId: cachedModelId };
   }
 
   if (!loadingPromise) {
     loadingPromise = (async () => {
       const useGpu = await hasWebGpu();
-      const modelId = useGpu ? WEBGPU_MODEL_ID : WASM_MODEL_ID;
-      onProgress?.(`Loading free browser AI (${useGpu ? 'WebGPU' : 'CPU WASM'})…`, 5);
+      const task: 'text-generation' | 'text2text-generation' = useGpu
+        ? 'text-generation'
+        : 'text2text-generation';
+      const modelId = useGpu ? WEBGPU_CHAT_MODEL_ID : SEQ2SEQ_PARAPHRASE_MODEL_ID;
+      onProgress?.(`Loading free browser AI (${useGpu ? 'WebGPU' : 'T5 Paraphraser'})…`, 5);
 
       const mod = (await import(/* @vite-ignore */ TRANSFORMERS_CDN)) as {
         pipeline: (
           task: string,
           model: string,
           opts: Record<string, unknown>
-        ) => Promise<TextGenPipeline>;
+        ) => Promise<GenericPipeline>;
       };
 
-      const pipe = await mod.pipeline('text-generation', modelId, {
+      const pipe = await mod.pipeline(task, modelId, {
         device: useGpu ? 'webgpu' : 'wasm',
-        dtype: 'q4',
-        progress_callback: (info: { status?: string; progress?: number; file?: string }) => {
+        dtype: useGpu ? 'q4' : 'q8',
+        progress_callback: (info: { status?: string; progress?: number }) => {
           if (typeof info?.progress === 'number') {
             onProgress?.(
               `Downloading free AI model (${Math.round(info.progress)}%)…`,
@@ -108,6 +114,7 @@ async function getTransformersGenerator(
       });
 
       cachedGenerator = pipe;
+      cachedTask = task;
       cachedModelId = modelId;
       return pipe;
     })().catch((err) => {
@@ -117,7 +124,11 @@ async function getTransformersGenerator(
   }
 
   const generator = await loadingPromise;
-  return { generator, modelId: cachedModelId ?? WASM_MODEL_ID };
+  return {
+    generator,
+    task: cachedTask ?? 'text2text-generation',
+    modelId: cachedModelId ?? SEQ2SEQ_PARAPHRASE_MODEL_ID,
+  };
 }
 
 export function isBrowserNeuralLoaded(): boolean {
@@ -136,6 +147,38 @@ const TONE_PROMPT_HINTS: Record<ToneProfileId, string> = {
   'heartfelt-support': 'quiet, genuine human empathy',
 };
 
+function chunkSentencesForParaphrase(text: string): string[] {
+  const sentences = splitSentences(text);
+  if (sentences.length <= 2) return [text];
+  const chunks: string[] = [];
+  for (let i = 0; i < sentences.length; i += 2) {
+    chunks.push(sentences.slice(i, i + 2).join(' '));
+  }
+  return chunks;
+}
+
+function pickBestParaphraseCandidate(sourceChunk: string, candidates: string[]): string {
+  const srcWords = sourceChunk.split(/\s+/).length;
+  let best = '';
+  let bestScore = -999;
+
+  for (const cand of candidates) {
+    const cleaned = applyDeterministicDeAiCleanup(cand.replace(/^["']|["']$/g, '').trim());
+    if (!cleaned) continue;
+    const words = cleaned.split(/\s+/).length;
+    if (words < Math.max(3, Math.floor(srcWords * 0.45))) continue;
+    const overlap = computeNgramOverlap(sourceChunk, cleaned, 3).overlapPercent;
+    const report = analyzeTextProfile(cleaned, sourceChunk);
+    const score = (100 - overlap) + (report.humanCadenceScore * 0.5) - ((report.aiLikelihoodScore ?? 20) * 0.8);
+    if (score > bestScore) {
+      bestScore = score;
+      best = cleaned;
+    }
+  }
+
+  return best;
+}
+
 export async function runBrowserNeuralHumanize(params: {
   text: string;
   sourceLanguage?: string;
@@ -152,19 +195,19 @@ export async function runBrowserNeuralHumanize(params: {
   const cleanSource = stripAiArtifacts(params.text).cleanedText || params.text.trim();
 
   const systemPrompt = [
-    `Rewrite the user's text in ${targetLanguage} so it sounds genuinely written by a real human in a ${TONE_PROMPT_HINTS[tone]}.`,
+    `Rewrite the text in ${targetLanguage} so it sounds genuinely written by a real human in a ${TONE_PROMPT_HINTS[tone]}.`,
     'Rules:',
-    '- Change the sentence structures, word choices, and sentence openings completely while keeping every real fact, skill, name, and number accurate.',
-    '- Mix short direct sentences (5-9 words) with longer everyday multi-clause sentences.',
+    '- Completely change the sentence structure, openings, and phrasing while keeping every fact, skill, name, and number accurate.',
+    '- Mix short plain sentences (5-8 words) with longer everyday sentences.',
     '- Use natural contractions ("I\'m", "don\'t", "it\'s") unless formal/academic mode.',
     '- Never use AI buzzwords ("delve", "moreover", "furthermore", "in conclusion", "detail-oriented", "expertise", "utilize", "tapestry"), em-dashes, or semicolons.',
-    '- Output ONLY the rewritten text with zero intro, quotes, or explanation.',
+    '- Output ONLY the rewritten text.',
   ].join('\n');
 
   const userPrompt = [
     params.contextBrief ? `Context: ${params.contextBrief}` : '',
-    params.rephraseVariation ? 'Use a fresh phrasing and different opening than usual.' : '',
-    `Rewrite this text naturally:\n${cleanSource}`,
+    params.rephraseVariation ? 'Use a fresh phrasing and different opening.' : '',
+    `Rewrite naturally:\n${cleanSource}`,
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -174,37 +217,64 @@ export async function runBrowserNeuralHumanize(params: {
   let rawRewrite = await tryChromeBuiltInAi(userPrompt, systemPrompt);
   let modelUsed = 'chrome-built-in-ai';
 
-  // 2. Otherwise run Transformers.js WebGPU / WASM model in browser
+  // 2. Otherwise run sentence-chunked Transformers.js WebGPU / T5 ONNX paraphraser
   if (!rawRewrite) {
-    const { generator, modelId } = await getTransformersGenerator(params.onProgress);
+    const { generator, task, modelId } = await getNeuralGenerator(params.onProgress);
     modelUsed = modelId;
-    onProgressSafe(params.onProgress, 'Rewriting with free browser AI…');
+    const chunks = chunkSentencesForParaphrase(cleanSource);
+    const rewrittenChunks: string[] = [];
 
-    const maxNewTokens = Math.min(700, Math.max(180, Math.round(cleanSource.split(/\s+/).length * 2.2)));
-    const out = await generator(
-      [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userPrompt },
-      ],
-      {
-        max_new_tokens: maxNewTokens,
-        temperature: params.rephraseVariation ? 0.98 : 0.88,
-        top_p: 0.92,
-        do_sample: true,
-        repetition_penalty: 1.12,
+    for (let idx = 0; idx < chunks.length; idx++) {
+      const chunk = chunks[idx];
+      onProgressSafe(
+        params.onProgress,
+        `Paraphrasing chunk ${idx + 1} of ${chunks.length} with free AI…`
+      );
+
+      const candidates: string[] = [];
+      if (task === 'text-generation') {
+        const out = await generator(
+          [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: `Rewrite naturally in plain everyday human words:\n${chunk}` },
+          ],
+          {
+            max_new_tokens: Math.min(360, Math.max(90, Math.round(chunk.split(/\s+/).length * 2.1))),
+            temperature: params.rephraseVariation ? 0.98 : 0.9,
+            top_p: 0.92,
+            do_sample: true,
+            repetition_penalty: 1.15,
+          }
+        );
+        const firstOut = out?.[0]?.generated_text;
+        if (Array.isArray(firstOut)) {
+          const lastMsg = firstOut[firstOut.length - 1] as { content?: string };
+          if (typeof lastMsg?.content === 'string') candidates.push(lastMsg.content);
+        } else if (typeof firstOut === 'string') {
+          candidates.push(firstOut);
+        }
+      } else {
+        // Seq2Seq T5 paraphraser: generate 2 varied candidates and pick best perplexity/overlap winner
+        const prompt = `Paraphrase this in natural, casual, everyday human English while keeping all facts: ${chunk}`;
+        for (const temp of [0.85, 1.02]) {
+          const out = await generator(prompt, {
+            max_new_tokens: Math.min(260, Math.max(64, Math.round(chunk.split(/\s+/).length * 1.9))),
+            temperature: temp,
+            do_sample: true,
+            no_repeat_ngram_size: 3,
+          });
+          const textOut = out?.[0]?.generated_text;
+          if (typeof textOut === 'string') candidates.push(textOut);
+        }
       }
-    );
 
-    const firstOut = out?.[0]?.generated_text;
-    if (Array.isArray(firstOut)) {
-      const lastMsg = firstOut[firstOut.length - 1];
-      rawRewrite = typeof lastMsg?.content === 'string' ? lastMsg.content.trim() : '';
-    } else if (typeof firstOut === 'string') {
-      rawRewrite = firstOut.trim();
+      const bestChunk = pickBestParaphraseCandidate(chunk, candidates);
+      rewrittenChunks.push(bestChunk || chunk);
     }
+
+    rawRewrite = rewrittenChunks.join(' ');
   }
 
-  // Clean output & fall back gracefully if model output was empty/too short
   const cleanedNeural = applyDeterministicDeAiCleanup(
     (rawRewrite ?? '').replace(/^["']|["']$/g, '').trim()
   );
@@ -223,13 +293,12 @@ export async function runBrowserNeuralHumanize(params: {
     });
   }
 
-  // Run light de-AI polish over the neural rewrite to eliminate any residual AI tells
   const polished = buildFreeHumanizeResult({
     text: cleanedNeural,
     sourceLanguage: params.sourceLanguage,
     targetLanguage,
     tone,
-    intensity: 'balanced',
+    intensity: 'deep',
     contextBrief: params.contextBrief,
   });
 
@@ -247,13 +316,13 @@ export async function runBrowserNeuralHumanize(params: {
     tone,
     intensity,
     contextBrief: params.contextBrief || '',
-    passesUsed: 2,
+    passesUsed: 3,
     modeUsed: 'browser-ai',
     modelUsed,
     removedUnwanted: polished.removedUnwanted,
     culturalNotes: [
-      `Rewritten locally in your browser via ${modelUsed} (zero API keys, zero server cost).`,
-      'Followed by a deterministic de-AI cadence & cliché audit pass.',
+      `Sentence-chunked neural rewrite via ${modelUsed} (zero API keys).`,
+      'Post-processed with burstiness shaping, starter drift, and cliché removal.',
     ],
     toneAlignment: `${TONE_PROMPT_HINTS[tone]} · free browser AI`,
     alternativeOpenings: polished.alternativeOpenings,

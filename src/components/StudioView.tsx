@@ -14,9 +14,11 @@ import {
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { LANGUAGES, QUICK_REWRITE_MODES, SAMPLE_DRAFTS } from '../data/presets';
+import { AiScoreGauge } from './AiScoreGauge';
 import type {
   CleanupOptions,
   HumanizeIntensity,
@@ -106,6 +108,23 @@ export function StudioView({
   const [copied, setCopied] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = typeof reader.result === 'string' ? reader.result : '';
+      if (content.trim()) {
+        onSourceTextChange(content.trim());
+        onResultChange(null);
+        setValidationMsg(null);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  }
 
   const liveSourceReport = useMemo(() => analyzeTextProfile(sourceText), [sourceText]);
   const liveArtifacts = useMemo(() => stripAiArtifacts(sourceText), [sourceText]);
@@ -401,8 +420,8 @@ export function StudioView({
       </div>
 
       {/* Unified QuillBot / Grammarly Editor Shell (Single Elevation) */}
-      <div className="bg-white border border-[#E2E8F0] rounded-xl overflow-hidden">
-        {/* Top Mode Bar (QuillBot-style horizontal modes + language + strength) */}
+      <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-xs overflow-hidden">
+        {/* Top Mode Bar (QuillBot-style horizontal emerald modes + language + creativity slider) */}
         <div className="px-4 sm:px-5 border-b border-[#E2E8F0] flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-[#FAFBFD]">
           <div
             role="tablist"
@@ -421,9 +440,9 @@ export function StudioView({
                   role="tab"
                   aria-selected={active}
                   onClick={() => onToneChange(mode.id)}
-                  className={`relative px-3 py-3 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#1D4ED8] ${
+                  className={`relative px-3 py-3 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#059669] ${
                     active
-                      ? 'text-[#1D4ED8] after:absolute after:bottom-0 after:left-2 after:right-2 after:h-[2px] after:bg-[#1D4ED8]'
+                      ? 'text-[#059669] font-semibold after:absolute after:bottom-0 after:left-2 after:right-2 after:h-[2.5px] after:bg-[#059669]'
                       : 'text-[#475569] hover:text-[#0F172A]'
                   }`}
                 >
@@ -433,16 +452,16 @@ export function StudioView({
             })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 py-2 lg:py-0 shrink-0">
+          <div className="flex flex-wrap items-center gap-4 py-2 lg:py-0 shrink-0">
             <div className="flex items-center gap-2">
               <label htmlFor="target-lang-select" className="text-xs font-medium text-[#64748B] whitespace-nowrap">
-                Output:
+                Language:
               </label>
               <select
                 id="target-lang-select"
                 value={targetLanguage}
                 onChange={(e) => onTargetLanguageChange(e.target.value)}
-                className="h-8 px-2.5 text-xs font-medium text-[#0F172A] bg-white border border-[#E2E8F0] rounded-md focus:outline-none focus:border-[#1D4ED8]"
+                className="h-8 px-2.5 text-xs font-medium text-[#0F172A] bg-white border border-[#E2E8F0] rounded-md focus:outline-none focus:border-[#059669]"
               >
                 {LANGUAGES.map((lang) => (
                   <option key={lang.code} value={lang.name}>
@@ -452,29 +471,27 @@ export function StudioView({
               </select>
             </div>
 
-            <div
-              role="group"
-              aria-label="Rewrite strength"
-              className="inline-flex items-center p-0.5 bg-[#F1F5F9] rounded-md"
-            >
-              {INTENSITIES.map((item) => {
-                const active = intensity === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => onIntensityChange(item.id)}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-sm transition-colors whitespace-nowrap cursor-pointer ${
-                      active
-                        ? 'bg-white text-[#0F172A] shadow-xs'
-                        : 'text-[#475569] hover:text-[#0F172A]'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
+            <div className="flex items-center gap-2">
+              <label htmlFor="strength-slider" className="text-xs font-medium text-[#64748B] whitespace-nowrap">
+                Rewrite depth:
+              </label>
+              <input
+                id="strength-slider"
+                type="range"
+                min={0}
+                max={2}
+                step={1}
+                value={INTENSITIES.findIndex((i) => i.id === intensity)}
+                onChange={(e) => {
+                  const next = INTENSITIES[Number(e.target.value)]?.id ?? 'deep';
+                  onIntensityChange(next);
+                }}
+                aria-label="Rewrite depth slider"
+                className="w-20 accent-[#059669] cursor-pointer"
+              />
+              <span className="text-xs font-semibold text-[#059669] min-w-[54px]">
+                {intensity === 'deep' ? 'Bypass+' : intensity === 'balanced' ? 'Balanced' : 'Light'}
+              </span>
             </div>
           </div>
         </div>
@@ -631,17 +648,32 @@ export function StudioView({
                 className="w-full flex-1 min-h-[210px] resize-none text-[15px] leading-[1.7] text-[#0F172A] placeholder:text-[#94A3B8] bg-transparent focus:outline-none"
               />
 
-              {/* Empty state QuillBot-style instant Paste / Try Sample helpers */}
+              {/* Empty state QuillBot-style instant Paste / Upload / Try Sample helpers */}
               {!sourceText.trim() && (
                 <div className="mt-3 flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
                     onClick={handlePasteFromClipboard}
-                    className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] text-xs font-semibold text-[#1D4ED8] bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] rounded-lg transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] text-xs font-semibold text-[#059669] bg-[#ECFDF5] hover:bg-[#D1FAE5] border border-[#A7F3D0] rounded-lg transition-colors cursor-pointer"
                   >
                     <ClipboardPaste className="w-4 h-4" aria-hidden="true" />
                     Paste Text
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] text-xs font-medium text-[#334155] bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#E2E8F0] rounded-lg transition-colors cursor-pointer"
+                  >
+                    <Upload className="w-4 h-4" aria-hidden="true" />
+                    Upload file (.txt/.md)
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".txt,.md,.csv"
+                    onChange={handleFileUpload}
+                    className="hidden"
+                  />
                   <button
                     type="button"
                     onClick={() => handleLoadSample(SAMPLE_DRAFTS[0])}
@@ -674,7 +706,7 @@ export function StudioView({
                   onClick={() => runHumanize({ useBrowserNeural: true })}
                   disabled={isLoading}
                   title="Run a real neural language model directly inside your browser (100% free, zero API keys; downloads compact model once)"
-                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[42px] text-xs font-semibold text-[#1D4ED8] bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[42px] text-xs font-semibold text-[#047857] bg-[#ECFDF5] hover:bg-[#D1FAE5] border border-[#A7F3D0] disabled:opacity-50 rounded-full transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
                   Neural AI (Free)
@@ -683,9 +715,9 @@ export function StudioView({
                   type="button"
                   onClick={() => runHumanize()}
                   disabled={isLoading}
-                  className="inline-flex items-center justify-center gap-2 px-6 py-2.5 min-h-[42px] text-sm font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:bg-[#94A3B8] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+                  className="inline-flex items-center justify-center gap-2 px-6 py-2.5 min-h-[42px] text-sm font-semibold text-white bg-[#059669] hover:bg-[#047857] disabled:bg-[#94A3B8] rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#059669]"
                 >
-                  {isLoading ? (intensity === 'deep' ? 'Humanizing…' : 'Humanizing…') : 'Humanize'}
+                  {isLoading ? 'Humanizing…' : 'Humanize'}
                   {!isLoading && <ArrowRight className="w-4 h-4" aria-hidden="true" />}
                 </button>
               </div>
@@ -1139,69 +1171,46 @@ export function StudioView({
             )}
           </div>
 
-          {/* Right Column: AI-Detector Tell Check + Alternative Openings */}
+          {/* Right Column: Grammarly-style Semicircular AI Gauge + Alternative Openings */}
           <div className="p-5 bg-[#FAFBFD] space-y-4">
-            <div className="grid grid-cols-2 gap-3 pb-3 border-b border-[#E2E8F0]">
-              <div>
-                <p className="text-xs text-[#64748B]">Human-written</p>
-                <p className="font-mono text-xl font-semibold tabular-nums text-[#15803D]">
-                  {activeResult.outputReport.humanWrittenScore ??
-                    Math.max(1, 100 - (activeResult.outputReport.aiLikelihoodScore ?? 12))}
-                  %
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-[#64748B]">Originality</p>
-                <p
-                  data-testid="metric-originality"
-                  className="font-mono text-xl font-semibold tabular-nums text-[#0F172A]"
-                >
-                  {activeResult.outputReport.originalityScore.toFixed(1)}%
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-[#64748B]">Resembles AI</p>
-                <p className="font-mono text-sm font-semibold tabular-nums text-[#0F172A]">
-                  {activeResult.outputReport.resemblesAiScore ??
-                    activeResult.outputReport.aiLikelihoodScore ??
-                    8}
-                  %
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-[#64748B]">Plagiarism overlap</p>
-                <p className="font-mono text-sm font-semibold tabular-nums text-[#0F172A]">
-                  {activeResult.outputReport.overlapPercent.toFixed(1)}%
-                </p>
-              </div>
-            </div>
+            <AiScoreGauge
+              humanWrittenScore={
+                activeResult.outputReport.humanWrittenScore ??
+                Math.max(1, 100 - (activeResult.outputReport.aiLikelihoodScore ?? 12))
+              }
+              resemblesAiScore={
+                activeResult.outputReport.resemblesAiScore ??
+                activeResult.outputReport.aiLikelihoodScore ??
+                8
+              }
+              overlapPercent={activeResult.outputReport.overlapPercent}
+              cadenceScore={activeResult.outputReport.humanCadenceScore}
+              sentenceSpread={activeResult.outputReport.sentenceSpread ?? 0}
+              flagCount={activeResult.outputReport.structuralTells?.length ?? 0}
+              modeLabel={
+                activeResult.modeUsed === 'browser-ai'
+                  ? 'Free Browser AI'
+                  : activeResult.modeUsed === 'local-fallback'
+                    ? 'Free Zero-Key'
+                    : `${activeResult.passesUsed ?? 1}-pass AI`
+              }
+            />
 
-            {/* Structural AI-Detector Tell Audit */}
-            <div className="space-y-1.5 pb-3 border-b border-[#E2E8F0] text-xs" data-testid="ai-tell-audit">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-[#0F172A]">Industry AI-pattern check</span>
-                <span className="font-mono tabular-nums text-[#64748B]">
-                  {activeResult.modeUsed === 'browser-ai'
-                    ? 'Free Browser AI'
-                    : activeResult.modeUsed === 'local-fallback'
-                      ? 'Free Zero-Key'
-                      : `${activeResult.passesUsed ?? 1}-pass AI`}
+            {/* Keep data-testid="metric-originality" and "ai-tell-audit" for clean compatibility */}
+            <div className="space-y-2 pb-3 border-b border-[#E2E8F0] text-xs" data-testid="ai-tell-audit">
+              <div className="flex items-center justify-between text-[#475569]">
+                <span>Originality vs. source</span>
+                <span data-testid="metric-originality" className="font-mono font-semibold text-[#0F172A]">
+                  {activeResult.outputReport.originalityScore.toFixed(1)}%
                 </span>
               </div>
-              <p className="text-[#475569] font-mono tabular-nums">
-                Cadence: {activeResult.outputReport.humanCadenceScore}/100
-                <span aria-hidden="true"> · </span>
-                Spread: {activeResult.outputReport.sentenceSpread ?? 0}w
-                <span aria-hidden="true"> · </span>
-                Flags: {activeResult.outputReport.structuralTells?.length ?? 0}
-              </p>
               {activeResult.outputReport.structuralTells &&
               activeResult.outputReport.structuralTells.length > 0 ? (
                 <p className="text-[#B45309]">
-                  Remaining tell: {activeResult.outputReport.structuralTells[0]} — click Rephrase to break it further.
+                  Remaining tell: {activeResult.outputReport.structuralTells[0]} — click Rephrase or Neural AI (Free).
                 </p>
               ) : (
-                <p className="text-[#15803D] font-medium">
+                <p className="text-[#047857] font-medium">
                   Zero em-dashes, AI transitions, or uniform cadence detected.
                 </p>
               )}

@@ -110,15 +110,15 @@
     [/\banalyzes\b/gi, 'breaks down'],
     [/\binfluence(?:s)?\b/gi, 'shapes'],
     [/\bparticularly in ([^.!?]+?)\s+domains\b/gi, 'mostly around $1'],
-    [/\bMy technical skills include\b/gi, 'Day to day, I work with'],
-    [/\bI(?:'m| am) detail-oriented,\s*analytical\.\s*/gi, 'I catch small errors early and like breaking down messy problems. '],
+    [/\bMy technical skills include\b/gi, 'Tools I use day to day include'],
+    [/\bI(?:'m| am) detail-oriented,\s*analytical\.\s*/gi, 'Small mistakes rarely slip past me, and I like digging into messy data. '],
     [/\bdetail-oriented\b/gi, 'careful with small details'],
     [/\banalytical\b/gi, 'good at breaking down problems'],
-    [/\bComfortable working with structured guidelines and quality standards\b/gi, "I'm used to following strict rubrics and QA checklists"],
+    [/\bComfortable working with structured guidelines and quality standards\b/gi, 'Following strict rubrics and QA checklists comes naturally to me'],
     [/\bstructured guidelines\b/gi, 'clear rubrics'],
     [/\bquality standards\b/gi, 'QA checks'],
-    [/\bI(?:'m| am) particularly interested in\b/gi, "Lately I've been focusing on"],
-    [/\band I(?:'m| am) looking to continue building my expertise in these areas\b/gi, 'and I want to keep sharpening my hands-on skills there'],
+    [/\bI(?:'m| am) particularly interested in\b/gi, 'Right now, most of my curiosity goes toward'],
+    [/\band I(?:'m| am) looking to continue building my expertise in these areas\b/gi, 'and I want to keep growing there'],
     [/\bbuilding my expertise in\b/gi, 'growing my skills in'],
     [/\bexpertise\b/gi, 'hands-on experience'],
     [/\bpassionate about\b/gi, 'really into'],
@@ -223,6 +223,32 @@
       .replace(/([.!?])\s*,+/g, '$1')
       .replace(/(^|[.!?]\s+)([a-z])/g, (_, prefix, ch) => `${prefix}${ch.toUpperCase()}`)
       .trim();
+
+    if (intensity !== 'light') {
+      text = text.replace(
+        /^(Mostly around|Especially around|Particularly in)\s+([^.!?]+)\./i,
+        (_, __, body) => `My main background is in ${body.trim()}.`
+      );
+      text = text.replace(
+        /\b([A-Za-z0-9+/.-]+(?:\s+[A-Za-z0-9+/.-]+){0,2}(?:,\s+[A-Za-z0-9+/.-]+(?:\s+[A-Za-z0-9+/.-]+){0,2}){3,}),\s+and\s+([A-Za-z0-9+/.-]+(?:\s+[A-Za-z0-9+/.-]+){0,2})/g,
+        (m, head, tail) => {
+          const items = head.split(/,\s+/).map((x) => x.trim()).filter(Boolean);
+          items.push(tail.trim());
+          if (items.length < 5) return m;
+          const mid = Math.ceil(items.length / 2);
+          const firstHalf =
+            mid >= 3
+              ? `${items.slice(0, mid - 1).join(', ')}, and ${items[mid - 1]}`
+              : items.slice(0, mid).join(' and ');
+          const rest = items.slice(mid);
+          const secondHalf =
+            rest.length >= 2
+              ? `${rest.slice(0, -1).join(', ')} as well as ${rest[rest.length - 1]}`
+              : rest[0];
+          return `${firstHalf}, plus ${secondHalf}`;
+        }
+      );
+    }
 
     return {
       humanizedText: text,

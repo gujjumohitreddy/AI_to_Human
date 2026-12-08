@@ -974,15 +974,15 @@ const GENERAL_HUMAN_REWRITES: Array<{ pattern: RegExp; replacement: string; alt?
   { pattern: /\btherefore\b/gi, replacement: 'so', alt: 'because of that', reason: 'Plainspoken connector' },
   // Resume, bio, LinkedIn & profile AI boilerplate rewrites
   { pattern: /\bparticularly in ([^.!?]+?)\s+domains\b/gi, replacement: 'mostly around $1', alt: 'especially in $1 work', reason: 'Simplified AI domain phrasing' },
-  { pattern: /\bMy technical skills include\b/gi, replacement: 'Day to day, I work with', alt: 'Tools I rely on include', reason: 'Rewrote stock CV skill opener' },
-  { pattern: /\bI(?:'m| am) detail-oriented,\s*analytical\.\s*/gi, replacement: 'I catch small errors early and like breaking down messy problems. ', alt: 'I tend to notice tiny details other people miss and enjoy digging through data. ', reason: 'Replaced generic resume buzzwords' },
+  { pattern: /\bMy technical skills include\b/gi, replacement: 'Tools I use day to day include', alt: 'On the technical side, I rely on', reason: 'Rewrote stock CV skill opener' },
+  { pattern: /\bI(?:'m| am) detail-oriented,\s*analytical\.\s*/gi, replacement: 'Small mistakes rarely slip past me, and I like digging into messy data. ', alt: 'I pay close attention to small errors and enjoy breaking down tricky problems. ', reason: 'Replaced generic resume buzzwords' },
   { pattern: /\bdetail-oriented\b/gi, replacement: 'careful with small details', alt: 'attentive to fine details', reason: 'Replaced CV cliché' },
   { pattern: /\banalytical\b/gi, replacement: 'good at breaking down problems', alt: 'methodical when checking data', reason: 'Replaced CV cliché' },
-  { pattern: /\bComfortable working with structured guidelines and quality standards\b/gi, replacement: "I'm used to following strict rubrics and QA checklists", alt: 'I work well inside clear workflows and review standards', reason: 'Naturalized AI bio sentence' },
+  { pattern: /\bComfortable working with structured guidelines and quality standards\b/gi, replacement: 'Following strict rubrics and QA checklists comes naturally to me', alt: "I'm already used to clear workflows and tight quality rules", reason: 'Naturalized AI bio sentence' },
   { pattern: /\bstructured guidelines\b/gi, replacement: 'clear rubrics', alt: 'step-by-step workflows', reason: 'Everyday phrasing' },
   { pattern: /\bquality standards\b/gi, replacement: 'QA checks', alt: 'quality bars', reason: 'Everyday phrasing' },
-  { pattern: /\bI(?:'m| am) particularly interested in\b/gi, replacement: "Lately I've been focusing on", alt: 'Right now my main interest is', reason: 'Rewrote formulaic bio line' },
-  { pattern: /\band I(?:'m| am) looking to continue building my expertise in these areas\b/gi, replacement: 'and I want to keep sharpening my hands-on skills there', alt: 'and I hope to keep growing in that space', reason: 'Rewrote AI career objective' },
+  { pattern: /\bI(?:'m| am) particularly interested in\b/gi, replacement: 'Right now, most of my curiosity goes toward', alt: "Lately, I've been spending time on", reason: 'Rewrote formulaic bio line' },
+  { pattern: /\band I(?:'m| am) looking to continue building my expertise in these areas\b/gi, replacement: 'and I want to keep growing there', alt: 'with the goal of getting stronger in those areas', reason: 'Rewrote AI career objective' },
   { pattern: /\bbuilding my expertise in\b/gi, replacement: 'growing my skills in', alt: 'getting better at', reason: 'Plainspoken phrasing' },
   { pattern: /\bexpertise\b/gi, replacement: 'hands-on experience', alt: 'real skill', reason: 'Everyday word choice' },
   { pattern: /\bpassionate about\b/gi, replacement: 'really into', alt: 'excited about', reason: 'Replaced CV cliché' },
@@ -1050,6 +1050,68 @@ function breakParticipialAndTemplatePatterns(text: string): string {
     return insteadCount === 1 ? '. Instead, ' : '. Rather, ';
   });
   return out;
+}
+
+function restructureLongListsAndFragments(text: string): string {
+  // 1. Repair dangling leading adverbial fragments like "Mostly around Biology..."
+  let out = text.replace(
+    /^(Mostly around|Especially around|Particularly in)\s+([^.!?]+)\./i,
+    (_m, _lead: string, body: string) => `My main background is in ${body.trim()}.`
+  );
+
+  // 2. Break flat 5+ item Oxford comma lists into two natural conversational groups
+  out = out.replace(
+    /\b([A-Za-z0-9+/.-]+(?:\s+[A-Za-z0-9+/.-]+){0,2}(?:,\s+[A-Za-z0-9+/.-]+(?:\s+[A-Za-z0-9+/.-]+){0,2}){3,}),\s+and\s+([A-Za-z0-9+/.-]+(?:\s+[A-Za-z0-9+/.-]+){0,2})/g,
+    (_m, head: string, tail: string) => {
+      const items = head.split(/,\s+/).map((x) => x.trim()).filter(Boolean);
+      items.push(tail.trim());
+      if (items.length < 5) return _m;
+      const mid = Math.ceil(items.length / 2);
+      const firstHalf =
+        mid >= 3
+          ? `${items.slice(0, mid - 1).join(', ')}, and ${items[mid - 1]}`
+          : items.slice(0, mid).join(' and ');
+      const rest = items.slice(mid);
+      const secondHalf =
+        rest.length >= 2
+          ? `${rest.slice(0, -1).join(', ')} as well as ${rest[rest.length - 1]}`
+          : rest[0];
+      return `${firstHalf}, plus ${secondHalf}`;
+    }
+  );
+
+  return out;
+}
+
+function applyStarterDrift(text: string): string {
+  const sentences = splitSentences(text);
+  if (sentences.length < 2) return text;
+
+  const drifted: string[] = [];
+  for (let i = 0; i < sentences.length; i++) {
+    let s = sentences[i];
+    const prev = drifted[drifted.length - 1] ?? '';
+    const currFirst = (tokenizeWords(s)[0] ?? '').toLowerCase();
+    const prevFirst = (tokenizeWords(prev)[0] ?? '').toLowerCase();
+
+    if (i > 0 && currFirst && currFirst === prevFirst) {
+      if (/^I(?:'m|'ve|'d)?\s+/i.test(s) && i % 2 === 1) {
+        s = s
+          .replace(/^I want to\s+/i, 'My next step is to ')
+          .replace(/^I catch\s+/i, 'In practice, I catch ')
+          .replace(/^I work\s+/i, 'Day to day, I work ')
+          .replace(/^I'm used to\s+/i, 'On most projects, I am used to ')
+          .replace(/^I\s+/i, 'Outside of that, I ');
+      } else if (/^It\s+/i.test(s)) {
+        s = s.replace(/^It\s+/i, 'In practice, it ');
+      } else if (/^The\s+/i.test(s)) {
+        s = s.replace(/^The\s+/i, 'That ');
+      }
+    }
+
+    drifted.push(s);
+  }
+  return drifted.join(' ');
 }
 
 function diversifySentenceBurstiness(text: string): string {
@@ -1200,6 +1262,8 @@ export function localDeterministicHumanize(
     .trim();
 
   if (deepRestructure) {
+    text = restructureLongListsAndFragments(text);
+    text = applyStarterDrift(text);
     text = diversifySentenceBurstiness(text);
   }
 

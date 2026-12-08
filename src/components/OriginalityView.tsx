@@ -3,6 +3,7 @@ import { RefreshCw } from 'lucide-react';
 import { LANGUAGES } from '../data/presets';
 import { analyzeTextProfile, rehumanizeFlaggedFree } from '../utils/linguistics';
 import { getStoredGeminiKey, isStaticClientOnlyHost, postJson } from '../utils/apiClient';
+import { AiScoreGauge } from './AiScoreGauge';
 
 interface OriginalityViewProps {
   referenceText: string;
@@ -307,42 +308,59 @@ export function OriginalityView({
           )}
         </div>
 
-        {/* Sentence Rhythm Burstiness Visualizer */}
-        <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-sm font-semibold text-[#0F172A] font-sans">
-              Sentence-length rhythm (burstiness)
-            </h2>
-            <span className="text-xs text-[#64748B]">
-              Natural writing alternates short and long sentences
-            </span>
-          </div>
+        {/* Sentence Rhythm Burstiness Visualizer + Semicircular AI Gauge */}
+        <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 space-y-5">
+          <AiScoreGauge
+            humanWrittenScore={
+              candidateReport.humanWrittenScore ??
+              Math.max(1, 100 - (candidateReport.aiLikelihoodScore ?? 12))
+            }
+            resemblesAiScore={
+              candidateReport.resemblesAiScore ?? candidateReport.aiLikelihoodScore ?? 8
+            }
+            overlapPercent={candidateReport.overlapPercent}
+            cadenceScore={candidateReport.humanCadenceScore}
+            sentenceSpread={candidateReport.sentenceSpread ?? 0}
+            flagCount={candidateReport.structuralTells?.length ?? 0}
+            modeLabel="Live AI & Plagiarism Scan"
+          />
 
-          {candidateReport.sentenceLengths.length > 0 ? (
-            <div className="space-y-2.5" data-testid="sentence-rhythm-bars">
-              {candidateReport.sentenceLengths.slice(0, 10).map((wordLen, idx) => {
-                const widthPct = Math.max(8, Math.round((wordLen / maxSentenceWords) * 100));
-                return (
-                  <div key={idx} className="grid grid-cols-[56px_1fr_56px] items-center gap-3 text-xs">
-                    <span className="font-mono tabular-nums text-[#64748B]">Sent {idx + 1}</span>
-                    <div className="h-2.5 bg-[#F1F5F9] rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-[#1D4ED8] rounded-full transition-all duration-200"
-                        style={{ width: `${widthPct}%` }}
-                      />
-                    </div>
-                    <span className="font-mono tabular-nums text-right text-[#334155]">
-                      {wordLen} w
-                    </span>
-                  </div>
-                );
-              })}
+          <div className="pt-4 border-t border-[#E2E8F0] space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-sm font-semibold text-[#0F172A] font-sans">
+                Sentence-length rhythm (burstiness)
+              </h2>
+              <span className="text-xs text-[#64748B]">
+                Natural writing mixes short &amp; long lines
+              </span>
             </div>
-          ) : (
-            <p className="text-sm text-[#64748B]">
-              Sentence rhythm bars will populate as soon as candidate prose is entered.
-            </p>
-          )}
+
+            {candidateReport.sentenceLengths.length > 0 ? (
+              <div className="space-y-2.5" data-testid="sentence-rhythm-bars">
+                {candidateReport.sentenceLengths.slice(0, 10).map((wordLen, idx) => {
+                  const widthPct = Math.max(8, Math.round((wordLen / maxSentenceWords) * 100));
+                  return (
+                    <div key={idx} className="grid grid-cols-[56px_1fr_56px] items-center gap-3 text-xs">
+                      <span className="font-mono tabular-nums text-[#64748B]">Sent {idx + 1}</span>
+                      <div className="h-2.5 bg-[#F1F5F9] rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-[#059669] rounded-full transition-all duration-200"
+                          style={{ width: `${widthPct}%` }}
+                        />
+                      </div>
+                      <span className="font-mono tabular-nums text-right text-[#334155]">
+                        {wordLen} w
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-sm text-[#64748B]">
+                Sentence rhythm bars will populate as soon as candidate prose is entered.
+              </p>
+            )}
+          </div>
         </div>
       </div>
     </section>
