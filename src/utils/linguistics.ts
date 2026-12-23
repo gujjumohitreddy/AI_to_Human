@@ -771,6 +771,17 @@ export function formatSessionMarkdown(entry: HumanizeResult): string {
 
 const OFFLINE_PHRASE_REWRITES: Array<{ pattern: RegExp; replacement: string; alt?: string; reason: string }> = [
   { pattern: /\bin today['’]s fast-paced (?:world|landscape|environment),?\s*/gi, replacement: '', alt: 'Right now, ', reason: 'Removed generic AI opener' },
+  { pattern: /\bas an ai language model\b(?:,?\s*|[.!?]\s*)/gi, replacement: '', alt: 'From experience, ', reason: 'Removed AI self-identification' },
+  { pattern: /\bi(?:'m|\s+am) (?:an?\s+)?(?:ai\b|artificial intelligence\b)[^.!?]*[.!?]\s*/gi, replacement: '', alt: 'I can help with this: ', reason: 'Removed AI identity boilerplate' },
+  { pattern: /\bplease (?:feel free to|let me know if you (?:have|need)[^.!?]*)\b[.!?]?\s*/gi, replacement: 'Tell me what you want to work through next.', alt: 'What would you like to tackle next?', reason: 'Replaced assistant sign-off' },
+  { pattern: /\bat the end of the day,?\s*/gi, replacement: 'In the end, ', alt: 'Ultimately, ', reason: 'Removed overused wrap-up cliché' },
+  { pattern: /\b(?:it is worth|it['’]s worth)\s+(?:noting|mentioning)\s+(?:that\s*)?/gi, replacement: '', alt: 'Worth noting: ', reason: 'Removed stiff acknowledgment phrase' },
+  { pattern: /\bi(?:'m|\s+am) designed to\b/gi, replacement: 'I’m here to', alt: 'I aim to', reason: 'Replaced assistant boilerplate' },
+  { pattern: /\baccurate and (?:comprehensive|robust|thorough)\b/gi, replacement: 'clear and useful', alt: 'correct and practical', reason: 'Replaced stacked AI adjectives' },
+  { pattern: /\b(?:pivotal|crucial|paramount)\b/gi, replacement: 'key', alt: 'important', reason: 'Replaced high-signal AI adjective' },
+  { pattern: /\b(?:transformative|paradigm-shifting)\b/gi, replacement: 'practical', alt: 'meaningful', reason: 'Replaced inflated AI adjective' },
+  { pattern: /\bserv(?:e|es|ing)\s+as\s+a\b/gi, replacement: 'works as', alt: 'is', reason: 'Replaced synthetic expository phrase' },
+  { pattern: /\b(?:can help you|helps you)\b/gi, replacement: 'lets you', alt: 'gives you a way to', reason: 'Replaced assistant sales phrasing' },
   { pattern: /\bit(?:\s+is|'s) (?:important|crucial|worth|essential) (?:to note|noting) that\s+/gi, replacement: '', alt: 'Keep in mind that ', reason: 'Removed filler preamble' },
   { pattern: /\b(?:deeply|sincerely) apologize for any inconvenience(?: caused)?\b/gi, replacement: 'are really sorry for the trouble', alt: 'are really sorry for the mix-up', reason: 'Softened robotic apology' },
   { pattern: /\bplease do not hesitate to\b/gi, replacement: 'just', alt: 'feel free to', reason: 'Replaced stiff sign-off' },

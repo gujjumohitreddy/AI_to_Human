@@ -206,6 +206,34 @@ test('analyzeTextProfile flags participial tails and uncontracted stiffness, and
   assert.ok(cleaned.removedItems.length >= 2);
 });
 
+test('obvious AI copy is materially rewritten instead of being paraphrased in place', () => {
+  const aiText =
+    'In conclusion, it is important to note that artificial intelligence offers a comprehensive and transformative solution. Moreover, it serves as a pivotal tool that can unlock the power of innovation, ensuring robust outcomes.';
+
+  const result = buildFreeHumanizeResult({
+    text: aiText,
+    tone: 'natural',
+    intensity: 'deep',
+  });
+
+  assert.ok(result.humanizedText.length > 10);
+  assert.ok(!/in conclusion|it is important to note|moreover|comprehensive|pivotal|unlock the power|robust/i.test(result.humanizedText));
+  assert.ok(result.outputReport.clicheTotalCount <= 1);
+  assert.ok(result.outputReport.originalityScore >= 55);
+
+  const assistantBoilerplate =
+    'As an AI language model, I can help you understand this topic. I am designed to provide accurate and comprehensive information. Please let me know if you have any questions.';
+
+  const assistantResult = buildFreeHumanizeResult({
+    text: assistantBoilerplate,
+    tone: 'natural',
+    intensity: 'deep',
+  });
+
+  assert.ok(!/as an ai language model|i am designed to|please let me know|comprehensive/i.test(assistantResult.humanizedText));
+  assert.ok(assistantResult.humanizedText.length > 30);
+});
+
 test('zero-key free engine supports Studio, Pinpoint alternatives, Originality, and Chat without API keys', () => {
   const aiText =
     "In today's fast-paced world, it is important to note that teams utilize digital tools, making collaboration easier. Moreover, we cannot ignore trust.";
